@@ -7,15 +7,15 @@ import (
 	"arrowio/internal/simulation"
 )
 
-func appendBool(messageBytes []byte, value bool) []byte {
-	if value {
+func appendBool(messageBytes []byte, isTrue bool) []byte {
+	if isTrue {
 		return append(messageBytes, 1)
 	}
 	return append(messageBytes, 0)
 }
 
-func appendFloat32(messageBytes []byte, value float32) []byte {
-	return binary.LittleEndian.AppendUint32(messageBytes, math.Float32bits(value))
+func appendFloat32(messageBytes []byte, float32Value float32) []byte {
+	return binary.LittleEndian.AppendUint32(messageBytes, math.Float32bits(float32Value))
 }
 
 func appendVector(messageBytes []byte, vector simulation.Vector) []byte {

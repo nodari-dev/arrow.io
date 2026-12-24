@@ -32,6 +32,7 @@ var (
 	ErrUnknownMessageType = errors.New("protocol: unknown message type")
 	ErrNonFiniteAimAngle  = errors.New("protocol: aim angle is not finite")
 	ErrTrailingBytes      = errors.New("protocol: trailing bytes after message")
+	ErrInvalidPlayerSlot  = errors.New("protocol: player slot out of range")
 )
 
 // ServerMessage is any message the server sends to a client.
