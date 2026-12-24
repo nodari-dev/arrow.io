@@ -134,11 +134,11 @@ func TestSameTickDeathIsDraw(t *testing.T) {
 	matchState := newRoundMatchState(Vector{500, 100}, Vector{600, 100})
 	matchState.Players[0].HealthPointCount = 20
 	matchState.Players[1].HealthPointCount = 20
-	first := NewArrow(0, 1, matchState.Players[0].Position, 0)
-	first.Position = matchState.Players[0].Position.Add(Vector{10, 0})
-	second := NewArrow(1, 0, matchState.Players[1].Position, 0)
-	second.Position = matchState.Players[1].Position.Add(Vector{-10, 0})
-	matchState.Arrows = []ArrowState{first, second}
+	firstPlayerArrow := NewArrow(0, 1, matchState.Players[0].Position, 0)
+	firstPlayerArrow.Position = matchState.Players[0].Position.Add(Vector{10, 0})
+	secondPlayerArrow := NewArrow(1, 0, matchState.Players[1].Position, 0)
+	secondPlayerArrow.Position = matchState.Players[1].Position.Add(Vector{-10, 0})
+	matchState.Arrows = []ArrowState{firstPlayerArrow, secondPlayerArrow}
 	matchState = StepMatch(matchState, [PlayerSlotCount][]PlayerInput{})
 	if matchState.Phase != PhaseRoundOver || matchState.LastRoundWinnerSlot != -1 {
 		t.Fatalf("Phase %d winner %d, want RoundOver and -1", matchState.Phase, matchState.LastRoundWinnerSlot)
@@ -201,20 +201,38 @@ func TestMatchOverRestartsWithZeroRoundWins(t *testing.T) {
 
 func TestStepMatchAppliesEveryQueuedInput(t *testing.T) {
 	matchState := newRoundMatchState(Vector{100, 360}, Vector{1180, 360})
-	right := PlayerInput{MovementFlags: MovementFlagRight}
-	matchState = StepMatch(matchState, inputsForSlot(0, right, right))
+	rightPlayerInput := PlayerInput{MovementFlags: MovementFlagRight}
+	matchState = StepMatch(matchState, inputsForSlot(0, rightPlayerInput, rightPlayerInput))
 	assertNear(t, matchState.Players[0].Position.X, 116, 0.001)
 }
 
 func TestStepMatchDoesNotMutateInputState(t *testing.T) {
 	matchState := newRoundMatchState(Vector{100, 360}, Vector{1180, 360})
-	matchState.Arrows = []ArrowState{NewArrow(0, 0, Vector{300, 360}, 0)}
+	matchState.Arrows = make([]ArrowState, 1, 4)
+	matchState.Arrows[0] = NewArrow(0, 0, Vector{300, 360}, 0)
 	arrowsBefore := slices.Clone(matchState.Arrows)
-	StepMatch(matchState, inputsForSlot(0, fireInput))
+	steppedMatchState := StepMatch(matchState, inputsForSlot(0, fireInput))
+	if steppedMatchState.NextArrowID != 1 {
+		t.Fatal("test setup: step should have fired")
+	}
 	if !slices.Equal(matchState.Arrows, arrowsBefore) {
 		t.Fatalf("input arrows mutated: %+v", matchState.Arrows)
 	}
+	if spareArrow := matchState.Arrows[:cap(matchState.Arrows)][1]; spareArrow != (ArrowState{}) {
+		t.Fatalf("input backing array written beyond len: %+v", spareArrow)
+	}
 	if matchState.TickNumber != 0 || matchState.Players[0].FireCooldownRemainingTickCount != 0 {
 		t.Fatal("input state mutated")
+	}
+}
+
+func TestRoundEndClearsArrowsInFlight(t *testing.T) {
+	matchState := newRoundMatchState(Vector{100, 360}, Vector{1180, 360})
+	matchState.Players[1].HealthPointCount = 20
+	otherArrow := NewArrow(1, 0, Vector{300, 360}, 0)
+	matchState.Arrows = []ArrowState{arrowHeadingForSecondPlayer(matchState, 0), otherArrow}
+	matchState = StepMatch(matchState, [PlayerSlotCount][]PlayerInput{})
+	if matchState.Phase != PhaseRoundOver || len(matchState.Arrows) != 0 {
+		t.Fatalf("Phase %d arrows %d, want RoundOver and no arrows", matchState.Phase, len(matchState.Arrows))
 	}
 }

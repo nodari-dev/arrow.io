@@ -51,17 +51,17 @@ func TestAddSecondPlayerStartsCountdown(t *testing.T) {
 func TestAddPlayerOnPresentSlotLeavesStateUnchanged(t *testing.T) {
 	matchState := AddPlayer(NewMatchState(), 0)
 	matchState.Players[0].Position = Vector{300, 200}
-	after := AddPlayer(matchState, 0)
-	if after.Players[0].Position != (Vector{300, 200}) {
-		t.Fatalf("state changed: %+v", after.Players[0])
+	matchStateAfterAdd := AddPlayer(matchState, 0)
+	if matchStateAfterAdd.Players[0].Position != (Vector{300, 200}) {
+		t.Fatalf("state changed: %+v", matchStateAfterAdd.Players[0])
 	}
 }
 
 func TestRemovePlayerOnAbsentSlotLeavesStateUnchanged(t *testing.T) {
 	matchState := AddPlayer(NewMatchState(), 0)
-	after := RemovePlayer(matchState, 1)
-	if !after.Players[0].IsPresent || after.Phase != PhaseWaiting {
-		t.Fatalf("state changed: %+v", after)
+	matchStateAfterRemoval := RemovePlayer(matchState, 1)
+	if !matchStateAfterRemoval.Players[0].IsPresent || matchStateAfterRemoval.Phase != PhaseWaiting {
+		t.Fatalf("state changed: %+v", matchStateAfterRemoval)
 	}
 }
 
@@ -70,21 +70,27 @@ func TestRemovePlayerMidRoundResetsMatch(t *testing.T) {
 	matchState.Players[0].RoundWinCount = 2
 	matchState.Arrows = []ArrowState{NewArrow(0, 0, Vector{200, 100}, 0)}
 	matchState.LastRoundWinnerSlot = 0
+	matchState.Phase = PhaseRoundOver
+	matchState.Players[0].HealthPointCount = 0
+	matchState.Players[0].FireCooldownRemainingTickCount = 5
 
-	after := RemovePlayer(matchState, 1)
-	if after.Phase != PhaseWaiting || len(after.Arrows) != 0 {
-		t.Fatalf("phase %d arrows %d, want Waiting and no arrows", after.Phase, len(after.Arrows))
+	matchStateAfterRemoval := RemovePlayer(matchState, 1)
+	if matchStateAfterRemoval.Phase != PhaseWaiting || len(matchStateAfterRemoval.Arrows) != 0 {
+		t.Fatalf("phase %d arrows %d, want Waiting and no arrows", matchStateAfterRemoval.Phase, len(matchStateAfterRemoval.Arrows))
 	}
-	if after.Players[1].IsPresent || !after.Players[0].IsPresent {
+	if matchStateAfterRemoval.Players[1].IsPresent || !matchStateAfterRemoval.Players[0].IsPresent {
 		t.Fatal("wrong presence after removal")
 	}
-	if after.Players[0].RoundWinCount != 0 || after.Players[1].RoundWinCount != 0 {
+	if matchStateAfterRemoval.Players[0].RoundWinCount != 0 || matchStateAfterRemoval.Players[1].RoundWinCount != 0 {
 		t.Fatal("round wins not reset")
 	}
-	if after.Players[0].Position != (Vector{200, 100}) {
-		t.Fatalf("remaining player moved: %+v", after.Players[0].Position)
+	if matchStateAfterRemoval.Players[0].Position != (Vector{200, 100}) {
+		t.Fatalf("remaining player moved: %+v", matchStateAfterRemoval.Players[0].Position)
 	}
-	if after.LastRoundWinnerSlot != -1 || after.MatchWinnerSlot != -1 {
+	if matchStateAfterRemoval.Players[0].HealthPointCount != MaximumHealthPointCount || matchStateAfterRemoval.Players[0].FireCooldownRemainingTickCount != 0 {
+		t.Fatalf("remaining player not restored: %+v", matchStateAfterRemoval.Players[0])
+	}
+	if matchStateAfterRemoval.LastRoundWinnerSlot != -1 || matchStateAfterRemoval.MatchWinnerSlot != -1 {
 		t.Fatal("winners not reset")
 	}
 }

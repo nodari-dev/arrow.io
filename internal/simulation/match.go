@@ -75,6 +75,7 @@ func RemovePlayer(matchState MatchState, playerSlot uint8) MatchState {
 	for slot := range matchState.Players {
 		matchState.Players[slot].RoundWinCount = 0
 		matchState.Players[slot].FireCooldownRemainingTickCount = 0
+		matchState.Players[slot].HealthPointCount = MaximumHealthPointCount
 	}
 	matchState.Phase = PhaseWaiting
 	matchState.PhaseRemainingTickCount = 0

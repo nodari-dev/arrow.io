@@ -106,6 +106,7 @@ func advanceRound(matchState MatchState) MatchState {
 	default:
 		return matchState
 	}
+	matchState.Arrows = nil
 	matchState.Phase = PhaseRoundOver
 	matchState.PhaseRemainingTickCount = TickCountFromMilliseconds(RoundOverDurationMilliseconds)
 	if matchState.MatchWinnerSlot >= 0 {
