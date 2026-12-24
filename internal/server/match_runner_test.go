@@ -195,16 +195,98 @@ func TestStepTickUsesIdleInputBeforeAnyInputArrives(t *testing.T) {
 
 func TestStepTickCatchesUpWhenQueueBacksUp(t *testing.T) {
 	matchRunner, outgoingMessages := joinSinglePlayer(t)
-	for sequenceNumber := uint32(1); sequenceNumber <= 3; sequenceNumber++ {
+	matchRunner.QueuePlayerInput(0, newRightMovementPlayerInput(1))
+	stepTickAndReadSnapshot(t, matchRunner, outgoingMessages)
+	reusedSnapshotMessage := stepTickAndReadSnapshot(t, matchRunner, outgoingMessages) // queue empty: reuse, one tick owed
+	for sequenceNumber := uint32(2); sequenceNumber <= 4; sequenceNumber++ {
 		matchRunner.QueuePlayerInput(0, newRightMovementPlayerInput(sequenceNumber))
 	}
 	snapshotMessage := stepTickAndReadSnapshot(t, matchRunner, outgoingMessages)
-	if lastAppliedInputSequenceNumber := snapshotMessage.Players[0].LastAppliedInputSequenceNumber; lastAppliedInputSequenceNumber != 2 {
-		t.Fatalf("ack %d, want 2", lastAppliedInputSequenceNumber)
+	if lastAppliedInputSequenceNumber := snapshotMessage.Players[0].LastAppliedInputSequenceNumber; lastAppliedInputSequenceNumber != 3 {
+		t.Fatalf("ack %d, want 3", lastAppliedInputSequenceNumber)
 	}
-	expectedPosition := simulation.MovePlayer(simulation.MovePlayer(simulation.SpawnPositions[0], simulation.MovementFlagRight), simulation.MovementFlagRight)
+	expectedPosition := simulation.MovePlayer(simulation.MovePlayer(reusedSnapshotMessage.Players[0].Position, simulation.MovementFlagRight), simulation.MovementFlagRight)
 	if snapshotMessage.Players[0].Position != expectedPosition {
 		t.Fatalf("position %v, want two movement steps %v", snapshotMessage.Players[0].Position, expectedPosition)
+	}
+}
+
+func newDownMovementPlayerInput(sequenceNumber uint32) simulation.PlayerInput {
+	return simulation.PlayerInput{SequenceNumber: sequenceNumber, MovementFlags: simulation.MovementFlagDown}
+}
+
+func TestStepTickAppliesOneInputPerTickWhenClientSendsTwicePerTick(t *testing.T) {
+	const tickCount = 30
+	matchRunner, outgoingMessages := joinSinglePlayer(t)
+	var snapshotMessage protocol.SnapshotMessage
+	sequenceNumber := uint32(0)
+	for range tickCount {
+		for range 2 {
+			sequenceNumber++
+			matchRunner.QueuePlayerInput(0, newDownMovementPlayerInput(sequenceNumber))
+		}
+		snapshotMessage = stepTickAndReadSnapshot(t, matchRunner, outgoingMessages)
+	}
+	expectedPosition := simulation.SpawnPositions[0]
+	for range tickCount {
+		expectedPosition = simulation.MovePlayer(expectedPosition, simulation.MovementFlagDown)
+	}
+	doubledPosition := expectedPosition
+	for range tickCount {
+		doubledPosition = simulation.MovePlayer(doubledPosition, simulation.MovementFlagDown)
+	}
+	if expectedPosition == doubledPosition {
+		t.Fatal("setup: one and two inputs per tick reach the same position")
+	}
+	if snapshotMessage.Players[0].Position != expectedPosition {
+		t.Fatalf("position %v, want %v (one input per tick; doubled would be %v)", snapshotMessage.Players[0].Position, expectedPosition, doubledPosition)
+	}
+}
+
+func TestStepTickCatchUpRepaysOnlyReusedTicks(t *testing.T) {
+	const tickCount = 8
+	matchRunner, outgoingMessages := joinSinglePlayer(t)
+	matchRunner.QueuePlayerInput(0, newRightMovementPlayerInput(1))
+	stepTickAndReadSnapshot(t, matchRunner, outgoingMessages)
+	stepTickAndReadSnapshot(t, matchRunner, outgoingMessages) // one reused tick owed
+	sequenceNumber := uint32(1)
+	for range 3 {
+		sequenceNumber++
+		matchRunner.QueuePlayerInput(0, newRightMovementPlayerInput(sequenceNumber))
+	}
+	var snapshotMessage protocol.SnapshotMessage
+	for range tickCount {
+		sequenceNumber++
+		matchRunner.QueuePlayerInput(0, newRightMovementPlayerInput(sequenceNumber))
+		snapshotMessage = stepTickAndReadSnapshot(t, matchRunner, outgoingMessages)
+	}
+	// One input per tick plus exactly one extra for the single reused tick.
+	if lastAppliedInputSequenceNumber := snapshotMessage.Players[0].LastAppliedInputSequenceNumber; lastAppliedInputSequenceNumber != 1+tickCount+1 {
+		t.Fatalf("ack %d, want %d", lastAppliedInputSequenceNumber, 1+tickCount+1)
+	}
+}
+
+func TestStepTickCapsOwedCatchUpTicks(t *testing.T) {
+	matchRunner, outgoingMessages := joinSinglePlayer(t)
+	for range 3 * MaximumOwedCatchUpTickCount {
+		stepTickAndReadSnapshot(t, matchRunner, outgoingMessages)
+	}
+	sequenceNumber := uint32(0)
+	var snapshotMessage protocol.SnapshotMessage
+	const tickCount = 20
+	for range tickCount {
+		for range 2 {
+			sequenceNumber++
+			matchRunner.QueuePlayerInput(0, newRightMovementPlayerInput(sequenceNumber))
+		}
+		snapshotMessage = stepTickAndReadSnapshot(t, matchRunner, outgoingMessages)
+	}
+	expectedPosition := simulation.SpawnPositions[0]
+	for range tickCount + MaximumOwedCatchUpTickCount {
+		expectedPosition = simulation.MovePlayer(expectedPosition, simulation.MovementFlagRight)
+	}
+	if snapshotMessage.Players[0].Position != expectedPosition {
+		t.Fatalf("position %v, want %v (%d ticks plus at most %d repaid)", snapshotMessage.Players[0].Position, expectedPosition, tickCount, MaximumOwedCatchUpTickCount)
 	}
 }
 
@@ -213,8 +295,8 @@ func TestQueuePlayerInputDropsOldestBeyondFour(t *testing.T) {
 	for sequenceNumber := uint32(1); sequenceNumber <= 5; sequenceNumber++ {
 		matchRunner.QueuePlayerInput(0, newRightMovementPlayerInput(sequenceNumber))
 	}
-	// Queue holds 2..5: tick 1 applies 2,3 (backed up), tick 2 applies 4, tick 3 applies 5.
-	for tickIndex, expectedLastAppliedInputSequenceNumber := range []uint32{3, 4, 5} {
+	// Queue holds 2..5 and no tick is owed: each tick applies one input.
+	for tickIndex, expectedLastAppliedInputSequenceNumber := range []uint32{2, 3, 4, 5} {
 		snapshotMessage := stepTickAndReadSnapshot(t, matchRunner, outgoingMessages)
 		if lastAppliedInputSequenceNumber := snapshotMessage.Players[0].LastAppliedInputSequenceNumber; lastAppliedInputSequenceNumber != expectedLastAppliedInputSequenceNumber {
 			t.Fatalf("tick %d ack %d, want %d", tickIndex+1, lastAppliedInputSequenceNumber, expectedLastAppliedInputSequenceNumber)

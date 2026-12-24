@@ -14,8 +14,11 @@ import (
 const (
 	// MaximumQueuedInputCount is the per-player input queue cap; the oldest input is dropped beyond it.
 	MaximumQueuedInputCount = 4
-	// CatchUpQueuedInputCountThreshold is the queue length above which a tick applies two inputs.
+	// CatchUpQueuedInputCountThreshold is the queue length above which a tick may apply two inputs.
 	CatchUpQueuedInputCountThreshold = 2
+	// MaximumOwedCatchUpTickCount caps how many reused or idle ticks can later be repaid with a
+	// second input, so a long wait (for example in the waiting phase) cannot bank a speed boost.
+	MaximumOwedCatchUpTickCount = MaximumQueuedInputCount
 	// MaximumInputReuseTickCount is how many consecutive ticks the last input is replayed before idling.
 	MaximumInputReuseTickCount = 15
 	// OutgoingMessageBufferCount is the per-player outgoing channel capacity.
@@ -29,6 +32,8 @@ type playerInputState struct {
 	lastAppliedPlayerInput         simulation.PlayerInput
 	lastAppliedInputSequenceNumber uint32
 	consecutiveInputReuseTickCount int
+	// owedCatchUpTickCount is how many ticks reused or idled for lack of a queued input and are not yet repaid.
+	owedCatchUpTickCount int
 }
 
 // MatchRunner owns the match state and advances it one tick at a time.
@@ -124,14 +129,17 @@ func (matchRunner *MatchRunner) StepTick() {
 	}
 }
 
-// takePlayerInputs picks the inputs to apply this tick: queued ones (two when
-// backed up), else the last input reused, else an idle input once the reuse limit passes.
+// takePlayerInputs picks the inputs to apply this tick: one queued input, else the last
+// input reused, else an idle input once the reuse limit passes. A second queued input is
+// applied only when the queue is backed up and an earlier tick was reused or idled, so
+// catch-up repays missed ticks and a client sending faster than the tick rate gains no speed.
 func takePlayerInputs(slotPlayerInputState *playerInputState) []simulation.PlayerInput {
 	queuedInputCount := len(slotPlayerInputState.queuedPlayerInputs)
 	if queuedInputCount > 0 {
 		takenPlayerInputCount := 1
-		if queuedInputCount > CatchUpQueuedInputCountThreshold {
+		if queuedInputCount > CatchUpQueuedInputCountThreshold && slotPlayerInputState.owedCatchUpTickCount > 0 {
 			takenPlayerInputCount = 2
+			slotPlayerInputState.owedCatchUpTickCount--
 		}
 		takenPlayerInputs := append([]simulation.PlayerInput(nil), slotPlayerInputState.queuedPlayerInputs[:takenPlayerInputCount]...)
 		slotPlayerInputState.queuedPlayerInputs = slotPlayerInputState.queuedPlayerInputs[takenPlayerInputCount:]
@@ -141,6 +149,7 @@ func takePlayerInputs(slotPlayerInputState *playerInputState) []simulation.Playe
 		return takenPlayerInputs
 	}
 	slotPlayerInputState.consecutiveInputReuseTickCount++
+	slotPlayerInputState.owedCatchUpTickCount = min(slotPlayerInputState.owedCatchUpTickCount+1, MaximumOwedCatchUpTickCount)
 	reusedPlayerInput := slotPlayerInputState.lastAppliedPlayerInput
 	if slotPlayerInputState.consecutiveInputReuseTickCount > MaximumInputReuseTickCount {
 		reusedPlayerInput.MovementFlags = 0

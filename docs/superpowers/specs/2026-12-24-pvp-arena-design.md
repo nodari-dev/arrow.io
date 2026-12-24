@@ -197,7 +197,9 @@ web/                   index.html, wasm_exec.js, game.wasm (built)
   capped at 4 inputs (drop the oldest on overflow). When the queue is empty
   it reuses the last input but does not mark that input acknowledged, so the
   client replays correctly. When the queue backs up past 2, the server
-  applies 2 inputs in one tick to catch up.
+  applies 2 inputs in one tick to catch up, but only to repay a tick that
+  was reused or idled for lack of input (at most 4 owed ticks are kept), so
+  a client that sends faster than 30 inputs per second gains no speed.
 - **Latency testing (Claude's call).** Browser devtools throttling may not
   delay WebSocket traffic, so the server has a development flag
   `-simulated-latency-milliseconds` (plus `-simulated-jitter-milliseconds`)
