@@ -19,7 +19,9 @@ type InterpolatedArrow struct {
 type InterpolatedView struct {
 	PlayerPositions       [simulation.PlayerSlotCount]simulation.Vector
 	PlayerAimAngleRadians [simulation.PlayerSlotCount]float32
-	Arrows                []InterpolatedArrow
+	// PlayerHealthPointCounts come from the earlier bracketing snapshot, so a health bar drops only when the hit is rendered.
+	PlayerHealthPointCounts [simulation.PlayerSlotCount]uint8
+	Arrows                  []InterpolatedArrow
 }
 
 type bufferedSnapshot struct {
@@ -94,6 +96,7 @@ func viewFromSnapshots(earlierSnapshotMessage protocol.SnapshotMessage, laterSna
 	for slot := range simulation.PlayerSlotCount {
 		interpolatedView.PlayerPositions[slot] = lerpVector(earlierSnapshotMessage.Players[slot].Position, laterSnapshotMessage.Players[slot].Position, fraction)
 		interpolatedView.PlayerAimAngleRadians[slot] = nearerSnapshotMessage.Players[slot].AimAngleRadians
+		interpolatedView.PlayerHealthPointCounts[slot] = earlierSnapshotMessage.Players[slot].HealthPointCount
 	}
 	for _, laterSnapshotArrow := range laterSnapshotMessage.Arrows {
 		for _, earlierSnapshotArrow := range earlierSnapshotMessage.Arrows {

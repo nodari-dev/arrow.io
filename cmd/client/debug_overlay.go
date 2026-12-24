@@ -8,6 +8,8 @@ import (
 	"github.com/hajimehoshi/ebiten/v2"
 	"github.com/hajimehoshi/ebiten/v2/ebitenutil"
 	"github.com/hajimehoshi/ebiten/v2/inpututil"
+
+	"arrowio/internal/client/clientstatus"
 )
 
 func (game *game) updateDebugOverlayVisibility() {
@@ -17,7 +19,7 @@ func (game *game) updateDebugOverlayVisibility() {
 }
 
 func (game *game) drawDebugOverlay(screen *ebiten.Image) {
-	pingText := "ping -- ms"
+	pingText := "ping --"
 	if roundTripMilliseconds, hasSample := game.roundTripEstimator.RoundTripMilliseconds(); hasSample {
 		pingText = fmt.Sprintf("ping %.0f ms", roundTripMilliseconds)
 	}
@@ -29,7 +31,7 @@ func (game *game) drawDebugOverlay(screen *ebiten.Image) {
 		game.movementPredictor.LastCorrectionDistanceUnits(),
 		game.movementPredictor.PendingInputCount(),
 		game.playerSlot,
-		phaseName(latestSnapshot.Phase),
+		clientstatus.PhaseName(latestSnapshot.Phase),
 	)
 	ebitenutil.DebugPrintAt(screen, debugText, 8, 8)
 }

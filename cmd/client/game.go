@@ -10,6 +10,7 @@ import (
 	"github.com/hajimehoshi/ebiten/v2"
 
 	"arrowio/internal/client"
+	"arrowio/internal/client/clientstatus"
 	"arrowio/internal/protocol"
 	"arrowio/internal/simulation"
 )
@@ -23,11 +24,13 @@ type game struct {
 	snapshotBuffer     *client.SnapshotBuffer
 	roundTripEstimator *client.RoundTripEstimator
 
-	connection            connectionState
+	connectionState       clientstatus.ConnectionState
 	playerSlot            uint8
 	aimAngleRadians       float32
 	lastUpdateAt          time.Time
 	publishedStatus       string
+	centerTextImage       *ebiten.Image
+	centerTextCacheKey    string
 	isDebugOverlayVisible bool
 }
 
@@ -46,7 +49,7 @@ func (game *game) Update() error {
 	now := time.Now()
 	game.lastUpdateAt = now
 	game.drainServerMessages(now)
-	if game.connection.hasWelcome && !game.connection.isFull && !game.connection.isDisconnected {
+	if game.connectionState.HasWelcome && !game.connectionState.IsFull && !game.connectionState.IsDisconnected {
 		game.sendLocalInput(now)
 	}
 	game.updateDebugOverlayVisibility()
@@ -59,7 +62,7 @@ func (game *game) drainServerMessages(now time.Time) {
 		select {
 		case serverMessage, isOpen := <-game.serverMessages:
 			if !isOpen {
-				game.connection.isDisconnected = true
+				game.connectionState.IsDisconnected = true
 				return
 			}
 			game.handleServerMessage(serverMessage, now)
@@ -72,23 +75,23 @@ func (game *game) drainServerMessages(now time.Time) {
 func (game *game) handleServerMessage(serverMessage protocol.ServerMessage, now time.Time) {
 	switch message := serverMessage.(type) {
 	case protocol.WelcomeMessage:
-		game.connection.hasWelcome = true
+		game.connectionState.HasWelcome = true
 		game.playerSlot = message.PlayerSlot
 	case protocol.RejectedMessage:
-		game.connection.isFull = true
+		game.connectionState.IsFull = true
 	case protocol.SnapshotMessage:
 		game.snapshotBuffer.AddSnapshot(message, now)
-		if !game.connection.hasWelcome {
+		if !game.connectionState.HasWelcome {
 			return
 		}
-		ownPlayer := message.Players[game.playerSlot]
-		game.roundTripEstimator.RecordInputAcknowledged(ownPlayer.LastAppliedInputSequenceNumber, now)
-		game.movementPredictor.ReconcileWithServerState(ownPlayer.Position, ownPlayer.LastAppliedInputSequenceNumber, message.Phase)
+		ownSnapshotPlayer := message.Players[game.playerSlot]
+		game.roundTripEstimator.RecordInputAcknowledged(ownSnapshotPlayer.LastAppliedInputSequenceNumber, now)
+		game.movementPredictor.ReconcileWithServerState(ownSnapshotPlayer.Position, ownSnapshotPlayer.LastAppliedInputSequenceNumber, message.Phase)
 	}
 }
 
 func (game *game) sendLocalInput(now time.Time) {
-	movementFlags := movementFlagsFromKeys(
+	movementFlags := clientstatus.MovementFlagsFromKeys(
 		isAnyKeyHeld(ebiten.KeyW, ebiten.KeyArrowUp),
 		isAnyKeyHeld(ebiten.KeyS, ebiten.KeyArrowDown),
 		isAnyKeyHeld(ebiten.KeyA, ebiten.KeyArrowLeft),
@@ -111,7 +114,7 @@ func (game *game) latestPhase() simulation.Phase {
 
 func (game *game) publishStatus() {
 	latestSnapshot, hasSnapshot := game.snapshotBuffer.LatestSnapshot()
-	status := statusFromState(game.connection, latestSnapshot, hasSnapshot)
+	status := clientstatus.StatusFromState(game.connectionState, latestSnapshot, hasSnapshot)
 	if status == game.publishedStatus {
 		return
 	}

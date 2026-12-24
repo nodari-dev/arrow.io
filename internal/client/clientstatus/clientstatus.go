@@ -1,6 +1,5 @@
-//go:build js && wasm
-
-package main
+// Package clientstatus holds the pure display and input helpers of the browser client.
+package clientstatus
 
 import (
 	"math"
@@ -9,26 +8,28 @@ import (
 	"arrowio/internal/simulation"
 )
 
-// connectionState is what the client knows about its link to the server.
-type connectionState struct {
-	hasWelcome     bool
-	isFull         bool
-	isDisconnected bool
+// ConnectionState is what the client knows about its link to the server.
+type ConnectionState struct {
+	HasWelcome     bool
+	IsFull         bool
+	IsDisconnected bool
 }
 
-func statusFromState(connection connectionState, latestSnapshot protocol.SnapshotMessage, hasSnapshot bool) string {
+// StatusFromState maps client state to the value published as arrowioStatus.
+func StatusFromState(connectionState ConnectionState, latestSnapshot protocol.SnapshotMessage, hasSnapshot bool) string {
 	switch {
-	case connection.isFull:
+	case connectionState.IsFull:
 		return "full"
-	case connection.isDisconnected:
+	case connectionState.IsDisconnected:
 		return "disconnected"
-	case !connection.hasWelcome || !hasSnapshot:
+	case !connectionState.HasWelcome || !hasSnapshot:
 		return "connecting"
 	}
-	return phaseName(latestSnapshot.Phase)
+	return PhaseName(latestSnapshot.Phase)
 }
 
-func phaseName(phase simulation.Phase) string {
+// PhaseName is the status string of a phase.
+func PhaseName(phase simulation.Phase) string {
 	switch phase {
 	case simulation.PhaseWaiting:
 		return "waiting"
@@ -44,13 +45,13 @@ func phaseName(phase simulation.Phase) string {
 	return "unknown"
 }
 
-// centerText is the large message in the middle of the screen, or "" when none applies.
-func centerText(connection connectionState, playerSlot uint8, latestSnapshot protocol.SnapshotMessage, hasSnapshot bool) string {
+// CenterText is the large message in the middle of the screen, or "" when none applies.
+func CenterText(connectionState ConnectionState, playerSlot uint8, latestSnapshot protocol.SnapshotMessage, hasSnapshot bool) string {
 	switch {
-	case connection.isFull:
+	case connectionState.IsFull:
 		return "Arena is full"
-	case connection.isDisconnected:
-		return "Disconnected — reload to rejoin"
+	case connectionState.IsDisconnected:
+		return "Disconnected - reload to rejoin"
 	case !hasSnapshot:
 		return ""
 	}
@@ -91,8 +92,8 @@ func matchOverText(playerSlot uint8, snapshot protocol.SnapshotMessage) string {
 	return "Opponent wins the match"
 }
 
-// movementFlagsFromKeys packs the held direction keys into movement flags.
-func movementFlagsFromKeys(isUpHeld bool, isDownHeld bool, isLeftHeld bool, isRightHeld bool) simulation.MovementFlags {
+// MovementFlagsFromKeys packs the held direction keys into movement flags.
+func MovementFlagsFromKeys(isUpHeld bool, isDownHeld bool, isLeftHeld bool, isRightHeld bool) simulation.MovementFlags {
 	var movementFlags simulation.MovementFlags
 	if isUpHeld {
 		movementFlags |= simulation.MovementFlagUp

@@ -21,11 +21,11 @@ func main() {
 
 	var serverConnection *client.ServerConnection
 	serverMessages := closedServerMessages()
-	if connection, err := client.ConnectToServer(context.Background(), webSocketURL); err != nil {
+	if openedServerConnection, err := client.ConnectToServer(context.Background(), webSocketURL); err != nil {
 		log.Printf("connect failed: %v", err)
 	} else {
-		serverConnection = connection
-		serverMessages = connection.ServerMessages()
+		serverConnection = openedServerConnection
+		serverMessages = openedServerConnection.ServerMessages()
 	}
 
 	ebiten.SetTPS(simulation.TickCountPerSecond)

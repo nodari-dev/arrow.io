@@ -99,3 +99,21 @@ func TestInterpolateViewDropsArrowMissingFromOneSnapshot(t *testing.T) {
 		t.Fatalf("arrow X = %v, want 12", got)
 	}
 }
+
+func TestInterpolateViewUsesEarlierSnapshotHealth(t *testing.T) {
+	snapshotBuffer := NewSnapshotBuffer()
+	receivedAt := time.Unix(1000, 0)
+	earlierSnapshotMessage := snapshotAt(10, 0)
+	earlierSnapshotMessage.Players[1].HealthPointCount = 100
+	laterSnapshotMessage := snapshotAt(11, 30)
+	laterSnapshotMessage.Players[1].HealthPointCount = 80
+	snapshotBuffer.AddSnapshot(earlierSnapshotMessage, receivedAt.Add(-33*time.Millisecond))
+	snapshotBuffer.AddSnapshot(laterSnapshotMessage, receivedAt)
+	interpolatedView, hasView := snapshotBuffer.InterpolateView(receivedAt.Add(250 * time.Millisecond / 3))
+	if !hasView {
+		t.Fatal("no view")
+	}
+	if got := interpolatedView.PlayerHealthPointCounts[1]; got != 100 {
+		t.Fatalf("health = %d, want 100 (earlier snapshot)", got)
+	}
+}

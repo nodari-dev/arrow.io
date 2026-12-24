@@ -11,6 +11,8 @@ import (
 	"github.com/hajimehoshi/ebiten/v2/ebitenutil"
 	"github.com/hajimehoshi/ebiten/v2/vector"
 
+	"arrowio/internal/client"
+	"arrowio/internal/client/clientstatus"
 	"arrowio/internal/protocol"
 	"arrowio/internal/simulation"
 )
@@ -46,14 +48,14 @@ func (game *game) Draw(screen *ebiten.Image) {
 	drawArena(screen)
 
 	latestSnapshot, hasSnapshot := game.snapshotBuffer.LatestSnapshot()
-	if hasSnapshot && game.connection.hasWelcome {
-		game.drawPlayers(screen, latestSnapshot.Players)
-		game.drawArrows(screen)
-		ownScore := latestSnapshot.Players[game.playerSlot].RoundWinCount
-		opponentScore := latestSnapshot.Players[1-game.playerSlot].RoundWinCount
-		ebitenutil.DebugPrintAt(screen, fmt.Sprintf("%d : %d", ownScore, opponentScore), simulation.WorldWidthUnits/2-20, 8)
+	if interpolatedView, hasView := game.snapshotBuffer.InterpolateView(time.Now()); hasView && game.connectionState.HasWelcome {
+		game.drawPlayers(screen, latestSnapshot.Players, interpolatedView)
+		drawArrows(screen, interpolatedView)
+		ownRoundWinCount := latestSnapshot.Players[game.playerSlot].RoundWinCount
+		opponentRoundWinCount := latestSnapshot.Players[1-game.playerSlot].RoundWinCount
+		ebitenutil.DebugPrintAt(screen, fmt.Sprintf("%d : %d", ownRoundWinCount, opponentRoundWinCount), simulation.WorldWidthUnits/2-20, 8)
 	}
-	drawCenterText(screen, centerText(game.connection, game.playerSlot, latestSnapshot, hasSnapshot))
+	game.drawCenterText(screen, clientstatus.CenterText(game.connectionState, game.playerSlot, latestSnapshot, hasSnapshot))
 	drawCrosshair(screen)
 	if game.isDebugOverlayVisible {
 		game.drawDebugOverlay(screen)
@@ -61,25 +63,23 @@ func (game *game) Draw(screen *ebiten.Image) {
 }
 
 func drawArena(screen *ebiten.Image) {
-	const thickness = boundaryThicknessUnits
-	vector.DrawFilledRect(screen, 0, 0, simulation.WorldWidthUnits, thickness, boundaryColor, false)
-	vector.DrawFilledRect(screen, 0, simulation.WorldHeightUnits-thickness, simulation.WorldWidthUnits, thickness, boundaryColor, false)
-	vector.DrawFilledRect(screen, 0, 0, thickness, simulation.WorldHeightUnits, boundaryColor, false)
-	vector.DrawFilledRect(screen, simulation.WorldWidthUnits-thickness, 0, thickness, simulation.WorldHeightUnits, boundaryColor, false)
+	vector.DrawFilledRect(screen, 0, 0, simulation.WorldWidthUnits, boundaryThicknessUnits, boundaryColor, false)
+	vector.DrawFilledRect(screen, 0, simulation.WorldHeightUnits-boundaryThicknessUnits, simulation.WorldWidthUnits, boundaryThicknessUnits, boundaryColor, false)
+	vector.DrawFilledRect(screen, 0, 0, boundaryThicknessUnits, simulation.WorldHeightUnits, boundaryColor, false)
+	vector.DrawFilledRect(screen, simulation.WorldWidthUnits-boundaryThicknessUnits, 0, boundaryThicknessUnits, simulation.WorldHeightUnits, boundaryColor, false)
 	for _, wall := range simulation.ArenaWalls {
 		vector.DrawFilledRect(screen, wall.Minimum.X, wall.Minimum.Y, wall.Maximum.X-wall.Minimum.X, wall.Maximum.Y-wall.Minimum.Y, wallColor, false)
 	}
 }
 
-func (game *game) drawPlayers(screen *ebiten.Image, snapshotPlayers [simulation.PlayerSlotCount]protocol.SnapshotPlayer) {
-	view, hasView := game.snapshotBuffer.InterpolateView(time.Now())
+func (game *game) drawPlayers(screen *ebiten.Image, snapshotPlayers [simulation.PlayerSlotCount]protocol.SnapshotPlayer, interpolatedView client.InterpolatedView) {
 	ownSlot := game.playerSlot
 	opponentSlot := 1 - ownSlot
 
 	ownPosition := game.movementPredictor.DisplayedPosition(game.tickFraction())
 	drawPlayer(screen, ownPosition, game.aimAngleRadians, snapshotPlayers[ownSlot].HealthPointCount, ownColor)
-	if hasView && snapshotPlayers[opponentSlot].IsPresent {
-		drawPlayer(screen, view.PlayerPositions[opponentSlot], view.PlayerAimAngleRadians[opponentSlot], snapshotPlayers[opponentSlot].HealthPointCount, opponentColor)
+	if snapshotPlayers[opponentSlot].IsPresent {
+		drawPlayer(screen, interpolatedView.PlayerPositions[opponentSlot], interpolatedView.PlayerAimAngleRadians[opponentSlot], interpolatedView.PlayerHealthPointCounts[opponentSlot], opponentColor)
 	}
 }
 
@@ -95,28 +95,29 @@ func drawPlayer(screen *ebiten.Image, position simulation.Vector, aimAngleRadian
 	vector.DrawFilledRect(screen, barLeft, barTop, healthBarWidthUnits*healthFraction, healthBarHeightUnits, healthColor, false)
 }
 
-func (game *game) drawArrows(screen *ebiten.Image) {
-	view, hasView := game.snapshotBuffer.InterpolateView(time.Now())
-	if !hasView {
-		return
-	}
-	for _, arrow := range view.Arrows {
+func drawArrows(screen *ebiten.Image, interpolatedView client.InterpolatedView) {
+	for _, arrow := range interpolatedView.Arrows {
 		tail := arrow.Position.Subtract(arrow.Velocity.Normalize().Scale(arrowLineLengthUnits))
 		vector.StrokeLine(screen, tail.X, tail.Y, arrow.Position.X, arrow.Position.Y, 3, arrowColor, true)
 	}
 }
 
-func drawCenterText(screen *ebiten.Image, text string) {
+// drawCenterText draws the text scaled up; the rendered text image is rebuilt only when the text changes.
+func (game *game) drawCenterText(screen *ebiten.Image, text string) {
 	if text == "" {
 		return
 	}
-	textWidthPixels := len([]rune(text)) * debugTextCharacterWidthPixels
-	textImage := ebiten.NewImage(textWidthPixels, debugTextCharacterHeightPixels)
-	ebitenutil.DebugPrintAt(textImage, text, 0, 0)
-	drawOptions := &ebiten.DrawImageOptions{}
-	drawOptions.GeoM.Scale(centerTextScale, centerTextScale)
-	drawOptions.GeoM.Translate(float64(simulation.WorldWidthUnits-textWidthPixels*centerTextScale)/2, simulation.WorldHeightUnits/2-120)
-	screen.DrawImage(textImage, drawOptions)
+	if text != game.centerTextCacheKey {
+		textWidthPixels := len([]rune(text)) * debugTextCharacterWidthPixels
+		game.centerTextImage = ebiten.NewImage(textWidthPixels, debugTextCharacterHeightPixels)
+		ebitenutil.DebugPrintAt(game.centerTextImage, text, 0, 0)
+		game.centerTextCacheKey = text
+	}
+	textWidthPixels := game.centerTextImage.Bounds().Dx()
+	drawImageOptions := &ebiten.DrawImageOptions{}
+	drawImageOptions.GeoM.Scale(centerTextScale, centerTextScale)
+	drawImageOptions.GeoM.Translate(float64(simulation.WorldWidthUnits-textWidthPixels*centerTextScale)/2, simulation.WorldHeightUnits/2-120)
+	screen.DrawImage(game.centerTextImage, drawImageOptions)
 }
 
 func drawCrosshair(screen *ebiten.Image) {

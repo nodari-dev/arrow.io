@@ -20,20 +20,32 @@ import (
 	"arrowio/internal/server"
 )
 
-const statusTimeoutSeconds = 10
+const (
+	statusTimeoutSeconds = 10
+	testTimeoutSeconds   = 60
+)
+
+func isChromiumInstalled() bool {
+	for _, executableName := range []string{"chromium", "chromium-browser", "google-chrome", "google-chrome-stable", "headless_shell"} {
+		if _, err := exec.LookPath(executableName); err == nil {
+			return true
+		}
+	}
+	return false
+}
 
 func TestBrowserClientsReachCountdown(t *testing.T) {
-	if _, err := exec.LookPath("chromium"); err != nil {
-		if _, err := exec.LookPath("google-chrome"); err != nil {
-			t.Skip("no Chromium found")
-		}
+	if !isChromiumInstalled() {
+		t.Skip("no Chromium found")
 	}
 
 	_, thisFile, _, _ := goruntime.Caller(0)
 	webDirectory := filepath.Join(filepath.Dir(thisFile), "..", "..", "web")
 	screenshotPath := filepath.Join(filepath.Dir(thisFile), "..", "..", ".bin", "smoke.png")
 
-	matchContext, stopMatch := context.WithCancel(context.Background())
+	testContext, cancelTest := context.WithTimeout(context.Background(), testTimeoutSeconds*time.Second)
+	defer cancelTest()
+	matchContext, stopMatch := context.WithCancel(testContext)
 	defer stopMatch()
 	matchRunner := server.NewMatchRunner()
 	go matchRunner.RunTicks(matchContext)
@@ -45,7 +57,7 @@ func TestBrowserClientsReachCountdown(t *testing.T) {
 	defer httpServer.Close()
 
 	allocatorOptions := append(chromedp.DefaultExecAllocatorOptions[:], chromedp.Headless)
-	allocatorContext, cancelAllocator := chromedp.NewExecAllocator(context.Background(), allocatorOptions...)
+	allocatorContext, cancelAllocator := chromedp.NewExecAllocator(testContext, allocatorOptions...)
 	defer cancelAllocator()
 	firstTabContext, cancelFirstTab := chromedp.NewContext(allocatorContext)
 	defer cancelFirstTab()
@@ -54,14 +66,14 @@ func TestBrowserClientsReachCountdown(t *testing.T) {
 	listenForPageErrors(t, firstTabContext, pageErrors)
 
 	runInTab(t, firstTabContext, chromedp.Navigate(httpServer.URL))
-	waitForStatus(t, firstTabContext, "waiting")
+	waitForStatus(t, pageErrors, firstTabContext, "waiting")
 
 	secondTabContext, cancelSecondTab := chromedp.NewContext(firstTabContext)
 	defer cancelSecondTab()
 	listenForPageErrors(t, secondTabContext, pageErrors)
 	runInTab(t, secondTabContext, chromedp.Navigate(httpServer.URL))
-	waitForStatus(t, secondTabContext, "countdown")
-	waitForStatus(t, firstTabContext, "countdown")
+	waitForStatus(t, pageErrors, secondTabContext, "countdown")
+	waitForStatus(t, pageErrors, firstTabContext, "countdown")
 
 	screenshotBytes := runInTab(t, firstTabContext, chromedp.CaptureScreenshot())
 	if err := os.MkdirAll(filepath.Dir(screenshotPath), 0o755); err != nil {
@@ -72,10 +84,8 @@ func TestBrowserClientsReachCountdown(t *testing.T) {
 	}
 	t.Logf("screenshot saved to %s", screenshotPath)
 
-	select {
-	case pageError := <-pageErrors:
-		t.Fatalf("browser reported an error: %s", pageError)
-	default:
+	if collectedPageErrors := drainPageErrors(pageErrors); len(collectedPageErrors) > 0 {
+		t.Fatalf("browser reported errors: %q", collectedPageErrors)
 	}
 }
 
@@ -85,6 +95,9 @@ func listenForPageErrors(t *testing.T, tabContext context.Context, pageErrors ch
 		switch typedEvent := event.(type) {
 		case *runtime.EventExceptionThrown:
 			text = "exception: " + typedEvent.ExceptionDetails.Text
+			if exception := typedEvent.ExceptionDetails.Exception; exception != nil {
+				text += " " + exception.Description
+			}
 		case *runtime.EventConsoleAPICalled:
 			if typedEvent.Type != runtime.ConsoleAPICalledTypeError {
 				return
@@ -114,7 +127,19 @@ func runInTab[T any](t *testing.T, tabContext context.Context, action chromedp.A
 	return result
 }
 
-func waitForStatus(t *testing.T, tabContext context.Context, wantedStatus string) {
+func drainPageErrors(pageErrors <-chan string) []string {
+	var collectedPageErrors []string
+	for {
+		select {
+		case pageError := <-pageErrors:
+			collectedPageErrors = append(collectedPageErrors, pageError)
+		default:
+			return collectedPageErrors
+		}
+	}
+}
+
+func waitForStatus(t *testing.T, pageErrors <-chan string, tabContext context.Context, wantedStatus string) {
 	t.Helper()
 	deadline := time.Now().Add(statusTimeoutSeconds * time.Second)
 	lastStatus := ""
@@ -125,5 +150,5 @@ func waitForStatus(t *testing.T, tabContext context.Context, wantedStatus string
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	t.Fatalf("status did not reach %q within %d s, last status %q", wantedStatus, statusTimeoutSeconds, lastStatus)
+	t.Fatalf("status did not reach %q within %d s, last status %q, page errors %q", wantedStatus, statusTimeoutSeconds, lastStatus, drainPageErrors(pageErrors))
 }
