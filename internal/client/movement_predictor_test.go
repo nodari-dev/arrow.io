@@ -102,11 +102,39 @@ func TestReconcileSnapsOnLargeCorrection(t *testing.T) {
 	}
 }
 
-func TestDisplayedPositionLerpsBetweenTicks(t *testing.T) {
+func TestDisplayedPositionShowsInputOnNextFrame(t *testing.T) {
 	movementPredictor := newSnappedPredictor(simulation.Vector{X: 640, Y: 600})
 	movementPredictor.ApplyLocalInput(newRightMovementPlayerInput(1), simulation.PhaseRound)
-	if got := movementPredictor.DisplayedPosition(0.5); got != (simulation.Vector{X: 644, Y: 600}) {
-		t.Fatalf("displayed = %+v, want {644 600}", got)
+	if got := movementPredictor.DisplayedPosition(0); got != (simulation.Vector{X: 648, Y: 600}) {
+		t.Fatalf("displayed(0) = %+v, want {648 600} (input applied at once)", got)
+	}
+	if got := movementPredictor.DisplayedPosition(0.5); got != (simulation.Vector{X: 652, Y: 600}) {
+		t.Fatalf("displayed(0.5) = %+v, want {652 600} (half way to the next tick)", got)
+	}
+}
+
+func TestDisplayedPositionMovesEvenlyWhileKeyHeld(t *testing.T) {
+	movementPredictor := newSnappedPredictor(simulation.Vector{X: 400, Y: 600})
+	var displayedPositionsX []float32
+	for sequenceNumber := uint32(1); sequenceNumber <= 5; sequenceNumber++ {
+		movementPredictor.ApplyLocalInput(newRightMovementPlayerInput(sequenceNumber), simulation.PhaseRound)
+		for _, tickFraction := range []float32{0, 0.5} {
+			displayedPositionsX = append(displayedPositionsX, movementPredictor.DisplayedPosition(tickFraction).X)
+		}
+	}
+	for index := 1; index < len(displayedPositionsX); index++ {
+		if stepUnits := displayedPositionsX[index] - displayedPositionsX[index-1]; math.Abs(float64(stepUnits-4)) > 0.001 {
+			t.Fatalf("frame %d moved %v units, want 4: %v", index, stepUnits, displayedPositionsX)
+		}
+	}
+}
+
+func TestDisplayedPositionStaysOutOfWalls(t *testing.T) {
+	maximumXUnits := float32(simulation.WorldWidthUnits - simulation.PlayerRadiusUnits)
+	movementPredictor := newSnappedPredictor(simulation.Vector{X: maximumXUnits, Y: 600})
+	movementPredictor.ApplyLocalInput(newRightMovementPlayerInput(1), simulation.PhaseRound)
+	if got := movementPredictor.DisplayedPosition(1); got.X != maximumXUnits {
+		t.Fatalf("displayed X = %v, want %v at the boundary", got.X, maximumXUnits)
 	}
 }
 

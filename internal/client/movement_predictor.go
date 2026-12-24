@@ -6,8 +6,9 @@ import (
 
 // MovementPredictor predicts the local player's movement and reconciles it with server state.
 type MovementPredictor struct {
-	previousPredictedPosition   simulation.Vector
 	predictedPosition           simulation.Vector
+	lastMovementFlags           simulation.MovementFlags
+	isMovementAllowed           bool
 	correctionOffset            simulation.Vector
 	lastCorrectionDistanceUnits float32
 	pendingInputs               []simulation.PlayerInput
@@ -20,8 +21,9 @@ func NewMovementPredictor() *MovementPredictor {
 
 // ApplyLocalInput records the input as pending and moves the prediction one tick when movement is allowed.
 func (movementPredictor *MovementPredictor) ApplyLocalInput(playerInput simulation.PlayerInput, phase simulation.Phase) {
-	movementPredictor.previousPredictedPosition = movementPredictor.predictedPosition
-	if simulation.IsMovementAllowed(phase) {
+	movementPredictor.lastMovementFlags = playerInput.MovementFlags
+	movementPredictor.isMovementAllowed = simulation.IsMovementAllowed(phase)
+	if movementPredictor.isMovementAllowed {
 		movementPredictor.predictedPosition = simulation.MovePlayer(movementPredictor.predictedPosition, playerInput.MovementFlags)
 	}
 	movementPredictor.correctionOffset = movementPredictor.correctionOffset.ScaleByFactor(CorrectionDecayFactorPerTick)
@@ -42,8 +44,9 @@ func (movementPredictor *MovementPredictor) ReconcileWithServerState(serverPosit
 	}
 	movementPredictor.pendingInputs = movementPredictor.pendingInputs[:keptInputCount]
 
+	movementPredictor.isMovementAllowed = simulation.IsMovementAllowed(phase)
 	newPredictedPosition := serverPosition
-	if simulation.IsMovementAllowed(phase) {
+	if movementPredictor.isMovementAllowed {
 		for _, pendingInput := range movementPredictor.pendingInputs {
 			newPredictedPosition = simulation.MovePlayer(newPredictedPosition, pendingInput.MovementFlags)
 		}
@@ -54,9 +57,6 @@ func (movementPredictor *MovementPredictor) ReconcileWithServerState(serverPosit
 	movementPredictor.correctionOffset = movementPredictor.correctionOffset.AddVector(positionShift)
 	if movementPredictor.correctionOffset.LengthUnits() > SnapCorrectionDistanceUnits {
 		movementPredictor.correctionOffset = simulation.Vector{}
-		movementPredictor.previousPredictedPosition = newPredictedPosition
-	} else {
-		movementPredictor.previousPredictedPosition = movementPredictor.previousPredictedPosition.SubtractVector(positionShift)
 	}
 	movementPredictor.predictedPosition = newPredictedPosition
 }
@@ -66,11 +66,19 @@ func (movementPredictor *MovementPredictor) PredictedPosition() simulation.Vecto
 	return movementPredictor.predictedPosition
 }
 
-// DisplayedPosition interpolates between the last two predicted tick positions and adds the correction offset.
+// DisplayedPosition renders one tick ahead so a key press shows on the very next frame:
+// at tickFraction 0 it is the predicted position (the latest input already applied), and it
+// moves toward where the latest movement flags take the player on the next tick, through
+// MovePlayer so walls and bounds still hold. While a key is held the next input lands exactly
+// there, so motion stays continuous; on release or a turn the frame after the next input pulls
+// back by at most the part of one tick already shown. The correction offset is added on top.
 func (movementPredictor *MovementPredictor) DisplayedPosition(tickFraction float32) simulation.Vector {
 	tickFraction = min(max(tickFraction, 0), 1)
-	tickMovement := movementPredictor.predictedPosition.SubtractVector(movementPredictor.previousPredictedPosition)
-	return movementPredictor.previousPredictedPosition.AddVector(tickMovement.ScaleByFactor(tickFraction)).AddVector(movementPredictor.correctionOffset)
+	nextTickPosition := movementPredictor.predictedPosition
+	if movementPredictor.isMovementAllowed {
+		nextTickPosition = simulation.MovePlayer(movementPredictor.predictedPosition, movementPredictor.lastMovementFlags)
+	}
+	return lerpVector(movementPredictor.predictedPosition, nextTickPosition, tickFraction).AddVector(movementPredictor.correctionOffset)
 }
 
 // LastCorrectionDistanceUnits is the length of the correction made by the latest reconcile.
