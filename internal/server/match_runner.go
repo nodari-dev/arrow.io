@@ -10,11 +10,16 @@ import (
 	"arrowio/internal/simulation"
 )
 
+// Input queue and outgoing buffer tuning.
 const (
-	MaximumQueuedInputCount          = 4
+	// MaximumQueuedInputCount is the per-player input queue cap; the oldest input is dropped beyond it.
+	MaximumQueuedInputCount = 4
+	// CatchUpQueuedInputCountThreshold is the queue length above which a tick applies two inputs.
 	CatchUpQueuedInputCountThreshold = 2
-	MaximumInputReuseTickCount       = 15
-	OutgoingMessageBufferCount       = 8
+	// MaximumInputReuseTickCount is how many consecutive ticks the last input is replayed before idling.
+	MaximumInputReuseTickCount = 15
+	// OutgoingMessageBufferCount is the per-player outgoing channel capacity.
+	OutgoingMessageBufferCount = 8
 )
 
 // playerInputState is the per-slot input bookkeeping.
@@ -35,6 +40,7 @@ type MatchRunner struct {
 	outgoingMessageChannelsBySlot [simulation.PlayerSlotCount]chan []byte
 }
 
+// NewMatchRunner returns a runner with an empty waiting match.
 func NewMatchRunner() *MatchRunner {
 	return &MatchRunner{matchState: simulation.NewMatchState()}
 }
@@ -78,15 +84,15 @@ func (matchRunner *MatchRunner) QueuePlayerInput(playerSlot uint8, playerInput s
 	if playerSlot >= simulation.PlayerSlotCount || !matchRunner.isJoinedBySlot[playerSlot] {
 		return
 	}
-	inputState := &matchRunner.playerInputStates[playerSlot]
-	if playerInput.SequenceNumber <= inputState.lastQueuedSequenceNumber {
+	slotPlayerInputState := &matchRunner.playerInputStates[playerSlot]
+	if playerInput.SequenceNumber <= slotPlayerInputState.lastQueuedSequenceNumber {
 		return
 	}
-	inputState.lastQueuedSequenceNumber = playerInput.SequenceNumber
-	if len(inputState.queuedPlayerInputs) >= MaximumQueuedInputCount {
-		inputState.queuedPlayerInputs = inputState.queuedPlayerInputs[1:]
+	slotPlayerInputState.lastQueuedSequenceNumber = playerInput.SequenceNumber
+	if len(slotPlayerInputState.queuedPlayerInputs) >= MaximumQueuedInputCount {
+		slotPlayerInputState.queuedPlayerInputs = slotPlayerInputState.queuedPlayerInputs[1:]
 	}
-	inputState.queuedPlayerInputs = append(inputState.queuedPlayerInputs, playerInput)
+	slotPlayerInputState.queuedPlayerInputs = append(slotPlayerInputState.queuedPlayerInputs, playerInput)
 }
 
 // StepTick advances the match one tick and sends the snapshot to every joined player.
@@ -120,23 +126,23 @@ func (matchRunner *MatchRunner) StepTick() {
 
 // takePlayerInputs picks the inputs to apply this tick: queued ones (two when
 // backed up), else the last input reused, else an idle input once the reuse limit passes.
-func takePlayerInputs(inputState *playerInputState) []simulation.PlayerInput {
-	queuedInputCount := len(inputState.queuedPlayerInputs)
+func takePlayerInputs(slotPlayerInputState *playerInputState) []simulation.PlayerInput {
+	queuedInputCount := len(slotPlayerInputState.queuedPlayerInputs)
 	if queuedInputCount > 0 {
-		takeCount := 1
+		takenPlayerInputCount := 1
 		if queuedInputCount > CatchUpQueuedInputCountThreshold {
-			takeCount = 2
+			takenPlayerInputCount = 2
 		}
-		takenPlayerInputs := append([]simulation.PlayerInput(nil), inputState.queuedPlayerInputs[:takeCount]...)
-		inputState.queuedPlayerInputs = inputState.queuedPlayerInputs[takeCount:]
-		inputState.lastAppliedPlayerInput = takenPlayerInputs[takeCount-1]
-		inputState.lastAppliedInputSequenceNumber = inputState.lastAppliedPlayerInput.SequenceNumber
-		inputState.consecutiveInputReuseTickCount = 0
+		takenPlayerInputs := append([]simulation.PlayerInput(nil), slotPlayerInputState.queuedPlayerInputs[:takenPlayerInputCount]...)
+		slotPlayerInputState.queuedPlayerInputs = slotPlayerInputState.queuedPlayerInputs[takenPlayerInputCount:]
+		slotPlayerInputState.lastAppliedPlayerInput = takenPlayerInputs[takenPlayerInputCount-1]
+		slotPlayerInputState.lastAppliedInputSequenceNumber = slotPlayerInputState.lastAppliedPlayerInput.SequenceNumber
+		slotPlayerInputState.consecutiveInputReuseTickCount = 0
 		return takenPlayerInputs
 	}
-	inputState.consecutiveInputReuseTickCount++
-	reusedPlayerInput := inputState.lastAppliedPlayerInput
-	if inputState.consecutiveInputReuseTickCount > MaximumInputReuseTickCount {
+	slotPlayerInputState.consecutiveInputReuseTickCount++
+	reusedPlayerInput := slotPlayerInputState.lastAppliedPlayerInput
+	if slotPlayerInputState.consecutiveInputReuseTickCount > MaximumInputReuseTickCount {
 		reusedPlayerInput.MovementFlags = 0
 		reusedPlayerInput.IsFireHeld = false
 	}

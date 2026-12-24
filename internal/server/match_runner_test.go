@@ -48,7 +48,7 @@ func joinSinglePlayer(t *testing.T) (*MatchRunner, <-chan []byte) {
 	return matchRunner, outgoingMessages
 }
 
-func rightInput(sequenceNumber uint32) simulation.PlayerInput {
+func newRightMovementPlayerInput(sequenceNumber uint32) simulation.PlayerInput {
 	return simulation.PlayerInput{SequenceNumber: sequenceNumber, MovementFlags: simulation.MovementFlagRight, AimAngleRadians: 0.5}
 }
 
@@ -67,16 +67,39 @@ func TestJoinPlayerFillsTwoSlotsThenRejects(t *testing.T) {
 
 func TestJoinAfterLeaveReusesFreeSlot(t *testing.T) {
 	matchRunner := NewMatchRunner()
-	_, _, _ = matchRunner.JoinPlayer()
+	firstPlayerSlot, _, _ := matchRunner.JoinPlayer()
 	_, secondOutgoingMessages, _ := matchRunner.JoinPlayer()
-	matchRunner.LeavePlayer(0)
-	playerSlot, _, isJoined := matchRunner.JoinPlayer()
-	if !isJoined || playerSlot != 0 {
-		t.Fatalf("rejoin: slot %d joined %v", playerSlot, isJoined)
+	for tickIndex := 0; tickIndex < simulation.TickCountFromMilliseconds(simulation.CountdownDurationMilliseconds); tickIndex++ {
+		matchRunner.StepTick()
+	}
+	matchRunner.QueuePlayerInput(1, simulation.PlayerInput{SequenceNumber: 1, MovementFlags: simulation.MovementFlagUp, IsFireHeld: true})
+	inRoundSnapshotMessage := stepTickAndReadSnapshot(t, matchRunner, secondOutgoingMessages)
+	if inRoundSnapshotMessage.Phase != simulation.PhaseRound || len(inRoundSnapshotMessage.Arrows) == 0 {
+		t.Fatalf("setup: phase %d arrows %d, want round with an arrow in flight", inRoundSnapshotMessage.Phase, len(inRoundSnapshotMessage.Arrows))
+	}
+
+	matchRunner.LeavePlayer(firstPlayerSlot)
+	rejoinedPlayerSlot, _, isJoined := matchRunner.JoinPlayer()
+	if !isJoined || rejoinedPlayerSlot != 0 {
+		t.Fatalf("rejoin: slot %d joined %v", rejoinedPlayerSlot, isJoined)
 	}
 	snapshotMessage := stepTickAndReadSnapshot(t, matchRunner, secondOutgoingMessages)
 	if snapshotMessage.Phase != simulation.PhaseCountdown {
 		t.Fatalf("phase %d, want countdown", snapshotMessage.Phase)
+	}
+	if snapshotMessage.PhaseRemainingMilliseconds < simulation.CountdownDurationMilliseconds-100 {
+		t.Fatalf("countdown remaining %d ms, want near %d", snapshotMessage.PhaseRemainingMilliseconds, simulation.CountdownDurationMilliseconds)
+	}
+	if len(snapshotMessage.Arrows) != 0 {
+		t.Fatalf("%d arrows survived the rejoin", len(snapshotMessage.Arrows))
+	}
+	for slot, snapshotPlayer := range snapshotMessage.Players {
+		if snapshotPlayer.RoundWinCount != 0 {
+			t.Fatalf("slot %d round wins %d, want 0", slot, snapshotPlayer.RoundWinCount)
+		}
+		if snapshotPlayer.Position != simulation.SpawnPositions[slot] {
+			t.Fatalf("slot %d at %v, want spawn %v", slot, snapshotPlayer.Position, simulation.SpawnPositions[slot])
+		}
 	}
 }
 
@@ -103,69 +126,69 @@ func TestStepTickSkipsEmptySlot(t *testing.T) {
 
 func TestStepTickAcknowledgesAppliedInput(t *testing.T) {
 	matchRunner, outgoingMessages := joinSinglePlayer(t)
-	matchRunner.QueuePlayerInput(0, rightInput(1))
+	matchRunner.QueuePlayerInput(0, newRightMovementPlayerInput(1))
 	snapshotMessage := stepTickAndReadSnapshot(t, matchRunner, outgoingMessages)
-	if got := snapshotMessage.Players[0].LastAppliedInputSequenceNumber; got != 1 {
-		t.Fatalf("ack %d, want 1", got)
+	if lastAppliedInputSequenceNumber := snapshotMessage.Players[0].LastAppliedInputSequenceNumber; lastAppliedInputSequenceNumber != 1 {
+		t.Fatalf("ack %d, want 1", lastAppliedInputSequenceNumber)
 	}
 }
 
 func TestStepTickReusesLastInputWithoutAcknowledging(t *testing.T) {
 	matchRunner, outgoingMessages := joinSinglePlayer(t)
-	matchRunner.QueuePlayerInput(0, rightInput(1))
-	first := stepTickAndReadSnapshot(t, matchRunner, outgoingMessages)
-	second := stepTickAndReadSnapshot(t, matchRunner, outgoingMessages)
-	if second.Players[0].Position.X <= first.Players[0].Position.X {
-		t.Fatalf("not moved again: %v -> %v", first.Players[0].Position, second.Players[0].Position)
+	matchRunner.QueuePlayerInput(0, newRightMovementPlayerInput(1))
+	firstSnapshotMessage := stepTickAndReadSnapshot(t, matchRunner, outgoingMessages)
+	secondSnapshotMessage := stepTickAndReadSnapshot(t, matchRunner, outgoingMessages)
+	if secondSnapshotMessage.Players[0].Position.X <= firstSnapshotMessage.Players[0].Position.X {
+		t.Fatalf("not moved again: %v -> %v", firstSnapshotMessage.Players[0].Position, secondSnapshotMessage.Players[0].Position)
 	}
-	if got := second.Players[0].LastAppliedInputSequenceNumber; got != 1 {
-		t.Fatalf("ack %d, want 1", got)
+	if lastAppliedInputSequenceNumber := secondSnapshotMessage.Players[0].LastAppliedInputSequenceNumber; lastAppliedInputSequenceNumber != 1 {
+		t.Fatalf("ack %d, want 1", lastAppliedInputSequenceNumber)
 	}
 }
 
 func TestStepTickIdlesPlayerAfterInputReuseLimit(t *testing.T) {
 	matchRunner, outgoingMessages := joinSinglePlayer(t)
-	matchRunner.QueuePlayerInput(0, rightInput(1))
-	previous := stepTickAndReadSnapshot(t, matchRunner, outgoingMessages)
+	matchRunner.QueuePlayerInput(0, newRightMovementPlayerInput(1))
+	previousSnapshotMessage := stepTickAndReadSnapshot(t, matchRunner, outgoingMessages)
 	for reuseTickCount := 1; reuseTickCount <= MaximumInputReuseTickCount; reuseTickCount++ {
-		current := stepTickAndReadSnapshot(t, matchRunner, outgoingMessages)
-		if current.Players[0].Position.X <= previous.Players[0].Position.X {
+		currentSnapshotMessage := stepTickAndReadSnapshot(t, matchRunner, outgoingMessages)
+		if currentSnapshotMessage.Players[0].Position.X <= previousSnapshotMessage.Players[0].Position.X {
 			t.Fatalf("reuse tick %d did not move", reuseTickCount)
 		}
-		previous = current
+		previousSnapshotMessage = currentSnapshotMessage
 	}
-	idle := stepTickAndReadSnapshot(t, matchRunner, outgoingMessages)
-	if idle.Players[0].Position != previous.Players[0].Position {
-		t.Fatalf("idle tick moved: %v -> %v", previous.Players[0].Position, idle.Players[0].Position)
+	idleSnapshotMessage := stepTickAndReadSnapshot(t, matchRunner, outgoingMessages)
+	if idleSnapshotMessage.Players[0].Position != previousSnapshotMessage.Players[0].Position {
+		t.Fatalf("idle tick moved: %v -> %v", previousSnapshotMessage.Players[0].Position, idleSnapshotMessage.Players[0].Position)
 	}
-	if idle.Players[0].AimAngleRadians != 0.5 {
-		t.Fatalf("aim %v, want 0.5", idle.Players[0].AimAngleRadians)
+	if idleSnapshotMessage.Players[0].AimAngleRadians != 0.5 {
+		t.Fatalf("aim %v, want 0.5", idleSnapshotMessage.Players[0].AimAngleRadians)
 	}
-	if idle.Players[0].LastAppliedInputSequenceNumber != 1 {
-		t.Fatalf("ack %d, want 1", idle.Players[0].LastAppliedInputSequenceNumber)
+	if idleSnapshotMessage.Players[0].LastAppliedInputSequenceNumber != 1 {
+		t.Fatalf("ack %d, want 1", idleSnapshotMessage.Players[0].LastAppliedInputSequenceNumber)
 	}
 }
 
 func TestStepTickResetsReuseCountWhenRealInputArrives(t *testing.T) {
 	matchRunner, outgoingMessages := joinSinglePlayer(t)
-	matchRunner.QueuePlayerInput(0, rightInput(1))
+	matchRunner.QueuePlayerInput(0, newRightMovementPlayerInput(1))
 	stepTickAndReadSnapshot(t, matchRunner, outgoingMessages)
 	for tickIndex := 0; tickIndex < MaximumInputReuseTickCount+3; tickIndex++ {
 		stepTickAndReadSnapshot(t, matchRunner, outgoingMessages)
 	}
-	matchRunner.QueuePlayerInput(0, rightInput(2))
-	previous := stepTickAndReadSnapshot(t, matchRunner, outgoingMessages)
-	current := stepTickAndReadSnapshot(t, matchRunner, outgoingMessages)
-	if current.Players[0].Position.X <= previous.Players[0].Position.X {
+	matchRunner.QueuePlayerInput(0, newRightMovementPlayerInput(2))
+	previousSnapshotMessage := stepTickAndReadSnapshot(t, matchRunner, outgoingMessages)
+	currentSnapshotMessage := stepTickAndReadSnapshot(t, matchRunner, outgoingMessages)
+	if currentSnapshotMessage.Players[0].Position.X <= previousSnapshotMessage.Players[0].Position.X {
 		t.Fatal("reuse after fresh input did not move")
 	}
 }
 
 func TestStepTickUsesIdleInputBeforeAnyInputArrives(t *testing.T) {
 	matchRunner, outgoingMessages := joinSinglePlayer(t)
-	first := stepTickAndReadSnapshot(t, matchRunner, outgoingMessages)
-	second := stepTickAndReadSnapshot(t, matchRunner, outgoingMessages)
-	if first.Players[0].Position != second.Players[0].Position {
+	firstSnapshotMessage := stepTickAndReadSnapshot(t, matchRunner, outgoingMessages)
+	secondSnapshotMessage := stepTickAndReadSnapshot(t, matchRunner, outgoingMessages)
+	if firstSnapshotMessage.Players[0].Position != secondSnapshotMessage.Players[0].Position {
 		t.Fatal("player moved without input")
 	}
 }
@@ -173,48 +196,52 @@ func TestStepTickUsesIdleInputBeforeAnyInputArrives(t *testing.T) {
 func TestStepTickCatchesUpWhenQueueBacksUp(t *testing.T) {
 	matchRunner, outgoingMessages := joinSinglePlayer(t)
 	for sequenceNumber := uint32(1); sequenceNumber <= 3; sequenceNumber++ {
-		matchRunner.QueuePlayerInput(0, rightInput(sequenceNumber))
+		matchRunner.QueuePlayerInput(0, newRightMovementPlayerInput(sequenceNumber))
 	}
 	snapshotMessage := stepTickAndReadSnapshot(t, matchRunner, outgoingMessages)
-	if got := snapshotMessage.Players[0].LastAppliedInputSequenceNumber; got != 2 {
-		t.Fatalf("ack %d, want 2", got)
+	if lastAppliedInputSequenceNumber := snapshotMessage.Players[0].LastAppliedInputSequenceNumber; lastAppliedInputSequenceNumber != 2 {
+		t.Fatalf("ack %d, want 2", lastAppliedInputSequenceNumber)
+	}
+	expectedPosition := simulation.MovePlayer(simulation.MovePlayer(simulation.SpawnPositions[0], simulation.MovementFlagRight), simulation.MovementFlagRight)
+	if snapshotMessage.Players[0].Position != expectedPosition {
+		t.Fatalf("position %v, want two movement steps %v", snapshotMessage.Players[0].Position, expectedPosition)
 	}
 }
 
 func TestQueuePlayerInputDropsOldestBeyondFour(t *testing.T) {
 	matchRunner, outgoingMessages := joinSinglePlayer(t)
 	for sequenceNumber := uint32(1); sequenceNumber <= 5; sequenceNumber++ {
-		matchRunner.QueuePlayerInput(0, rightInput(sequenceNumber))
+		matchRunner.QueuePlayerInput(0, newRightMovementPlayerInput(sequenceNumber))
 	}
 	// Queue holds 2..5: tick 1 applies 2,3 (backed up), tick 2 applies 4, tick 3 applies 5.
 	for tickIndex, expectedAck := range []uint32{3, 4, 5} {
 		snapshotMessage := stepTickAndReadSnapshot(t, matchRunner, outgoingMessages)
-		if got := snapshotMessage.Players[0].LastAppliedInputSequenceNumber; got != expectedAck {
-			t.Fatalf("tick %d ack %d, want %d", tickIndex+1, got, expectedAck)
+		if lastAppliedInputSequenceNumber := snapshotMessage.Players[0].LastAppliedInputSequenceNumber; lastAppliedInputSequenceNumber != expectedAck {
+			t.Fatalf("tick %d ack %d, want %d", tickIndex+1, lastAppliedInputSequenceNumber, expectedAck)
 		}
 	}
 }
 
 func TestQueuePlayerInputIgnoresStaleSequenceNumbers(t *testing.T) {
 	matchRunner, outgoingMessages := joinSinglePlayer(t)
-	matchRunner.QueuePlayerInput(0, rightInput(5))
-	matchRunner.QueuePlayerInput(0, rightInput(5))
-	matchRunner.QueuePlayerInput(0, rightInput(3))
-	first := stepTickAndReadSnapshot(t, matchRunner, outgoingMessages)
-	if got := first.Players[0].LastAppliedInputSequenceNumber; got != 5 {
-		t.Fatalf("ack %d, want 5", got)
+	matchRunner.QueuePlayerInput(0, newRightMovementPlayerInput(5))
+	matchRunner.QueuePlayerInput(0, newRightMovementPlayerInput(5))
+	matchRunner.QueuePlayerInput(0, newRightMovementPlayerInput(3))
+	firstSnapshotMessage := stepTickAndReadSnapshot(t, matchRunner, outgoingMessages)
+	if lastAppliedInputSequenceNumber := firstSnapshotMessage.Players[0].LastAppliedInputSequenceNumber; lastAppliedInputSequenceNumber != 5 {
+		t.Fatalf("ack %d, want 5", lastAppliedInputSequenceNumber)
 	}
-	matchRunner.QueuePlayerInput(0, rightInput(4)) // stale even though queue is empty
-	second := stepTickAndReadSnapshot(t, matchRunner, outgoingMessages)
-	if got := second.Players[0].LastAppliedInputSequenceNumber; got != 5 {
-		t.Fatalf("stale input acknowledged: %d", got)
+	matchRunner.QueuePlayerInput(0, newRightMovementPlayerInput(4)) // stale even though queue is empty
+	secondSnapshotMessage := stepTickAndReadSnapshot(t, matchRunner, outgoingMessages)
+	if lastAppliedInputSequenceNumber := secondSnapshotMessage.Players[0].LastAppliedInputSequenceNumber; lastAppliedInputSequenceNumber != 5 {
+		t.Fatalf("stale input acknowledged: %d", lastAppliedInputSequenceNumber)
 	}
 }
 
 func TestQueuePlayerInputIgnoresUnjoinedSlot(t *testing.T) {
 	matchRunner, outgoingMessages := joinSinglePlayer(t)
-	matchRunner.QueuePlayerInput(1, rightInput(1))
-	matchRunner.QueuePlayerInput(7, rightInput(1))
+	matchRunner.QueuePlayerInput(1, newRightMovementPlayerInput(1))
+	matchRunner.QueuePlayerInput(7, newRightMovementPlayerInput(1))
 	snapshotMessage := stepTickAndReadSnapshot(t, matchRunner, outgoingMessages)
 	if snapshotMessage.Players[1].LastAppliedInputSequenceNumber != 0 {
 		t.Fatal("input for unjoined slot acknowledged")
@@ -230,10 +257,10 @@ func TestJoinPlayerResetsSlotInputState(t *testing.T) {
 	matchRunner := NewMatchRunner()
 	_, _, _ = matchRunner.JoinPlayer()
 	_, _, _ = matchRunner.JoinPlayer()
-	matchRunner.QueuePlayerInput(0, rightInput(9))
+	matchRunner.QueuePlayerInput(0, newRightMovementPlayerInput(9))
 	matchRunner.LeavePlayer(0)
 	_, outgoingMessages, _ := matchRunner.JoinPlayer()
-	matchRunner.QueuePlayerInput(0, rightInput(1)) // lower than the old sequence number, must be accepted
+	matchRunner.QueuePlayerInput(0, newRightMovementPlayerInput(1)) // lower than the old sequence number, must be accepted
 	for tickIndex := 0; tickIndex < simulation.TickCountFromMilliseconds(simulation.CountdownDurationMilliseconds); tickIndex++ {
 		matchRunner.StepTick()
 	}
@@ -241,15 +268,24 @@ func TestJoinPlayerResetsSlotInputState(t *testing.T) {
 	if snapshotMessage.Phase != simulation.PhaseRound {
 		t.Fatalf("phase %d, want round", snapshotMessage.Phase)
 	}
-	if got := snapshotMessage.Players[0].LastAppliedInputSequenceNumber; got != 1 {
-		t.Fatalf("ack %d, want 1", got)
+	if lastAppliedInputSequenceNumber := snapshotMessage.Players[0].LastAppliedInputSequenceNumber; lastAppliedInputSequenceNumber != 1 {
+		t.Fatalf("ack %d, want 1", lastAppliedInputSequenceNumber)
 	}
 }
 
 func TestStepTickDoesNotBlockOnSlowReader(t *testing.T) {
 	matchRunner, _ := joinSinglePlayer(t)
-	for tickIndex := 0; tickIndex < 100; tickIndex++ {
-		matchRunner.StepTick()
+	stepsDoneChannel := make(chan struct{})
+	go func() {
+		for tickIndex := 0; tickIndex < 100; tickIndex++ {
+			matchRunner.StepTick()
+		}
+		close(stepsDoneChannel)
+	}()
+	select {
+	case <-stepsDoneChannel:
+	case <-time.After(2 * time.Second):
+		t.Fatal("StepTick blocked on a slow reader")
 	}
 }
 
@@ -265,7 +301,7 @@ func TestLeavePlayerClosesOutgoingChannel(t *testing.T) {
 
 func TestRunTicksStepsUntilContextDone(t *testing.T) {
 	matchRunner, outgoingMessages := joinSinglePlayer(t)
-	runContext, cancel := context.WithCancel(context.Background())
+	runContext, cancelRunContext := context.WithCancel(context.Background())
 	doneChannel := make(chan struct{})
 	go func() {
 		matchRunner.RunTicks(runContext)
@@ -276,7 +312,7 @@ func TestRunTicksStepsUntilContextDone(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("no snapshot from RunTicks")
 	}
-	cancel()
+	cancelRunContext()
 	select {
 	case <-doneChannel:
 	case <-time.After(2 * time.Second):
