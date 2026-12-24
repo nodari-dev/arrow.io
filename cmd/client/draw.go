@@ -26,6 +26,9 @@ const (
 	crosshairHalfSizeUnits         = 6
 	boundaryThicknessUnits         = 4
 	centerTextScaleFactor          = 3
+	centerTextTopUnits             = simulation.WorldHeightUnits/2 - 120
+	scoreTextScaleFactor           = 2
+	scoreTextTopUnits              = 12
 	debugTextCharacterWidthPixels  = 6
 	debugTextCharacterHeightPixels = 16
 )
@@ -53,9 +56,12 @@ func (game *game) Draw(screenImage *ebiten.Image) {
 		drawArrows(screenImage, interpolatedView)
 		ownRoundWinCount := latestSnapshotMessage.Players[game.playerSlot].RoundWinCount
 		opponentRoundWinCount := latestSnapshotMessage.Players[1-game.playerSlot].RoundWinCount
-		ebitenutil.DebugPrintAt(screenImage, fmt.Sprintf("%d : %d", ownRoundWinCount, opponentRoundWinCount), simulation.WorldWidthUnits/2-20, 8)
+		scoreText := fmt.Sprintf("%d : %d", ownRoundWinCount, opponentRoundWinCount)
+		drawScaledTextCentered(screenImage, game.scoreTextImageCache.getOrRenderTextImage(scoreText), scoreTextScaleFactor, scoreTextTopUnits)
 	}
-	game.drawCenterText(screenImage, clientstatus.CenterText(game.connectionState, game.playerSlot, latestSnapshotMessage, hasSnapshot))
+	if centerText := clientstatus.CenterText(game.connectionState, game.playerSlot, latestSnapshotMessage, hasSnapshot); centerText != "" {
+		drawScaledTextCentered(screenImage, game.centerTextImageCache.getOrRenderTextImage(centerText), centerTextScaleFactor, centerTextTopUnits)
+	}
 	drawCrosshair(screenImage)
 	if game.isDebugOverlayVisible {
 		game.drawDebugOverlay(screenImage)
@@ -102,22 +108,29 @@ func drawArrows(screenImage *ebiten.Image, interpolatedView client.InterpolatedV
 	}
 }
 
-// drawCenterText draws the text scaled up; the rendered text image is rebuilt only when the text changes.
-func (game *game) drawCenterText(screenImage *ebiten.Image, text string) {
-	if text == "" {
-		return
-	}
-	if text != game.centerTextCacheKey {
+// textImageCache holds one rendered line of debug-font text; the image is rebuilt only when the text changes.
+type textImageCache struct {
+	cachedTextImage *ebiten.Image
+	cachedText      string
+}
+
+func (textImageCache *textImageCache) getOrRenderTextImage(text string) *ebiten.Image {
+	if textImageCache.cachedTextImage == nil || text != textImageCache.cachedText {
 		textWidthPixels := len([]rune(text)) * debugTextCharacterWidthPixels
-		game.centerTextImage = ebiten.NewImage(textWidthPixels, debugTextCharacterHeightPixels)
-		ebitenutil.DebugPrintAt(game.centerTextImage, text, 0, 0)
-		game.centerTextCacheKey = text
+		textImageCache.cachedTextImage = ebiten.NewImage(max(textWidthPixels, 1), debugTextCharacterHeightPixels)
+		ebitenutil.DebugPrintAt(textImageCache.cachedTextImage, text, 0, 0)
+		textImageCache.cachedText = text
 	}
-	textWidthPixels := game.centerTextImage.Bounds().Dx()
+	return textImageCache.cachedTextImage
+}
+
+// drawScaledTextCentered draws a text image scaled up and centred horizontally on the screen.
+func drawScaledTextCentered(screenImage *ebiten.Image, textImage *ebiten.Image, scaleFactor int, topUnits float64) {
+	textWidthPixels := textImage.Bounds().Dx()
 	drawImageOptions := &ebiten.DrawImageOptions{}
-	drawImageOptions.GeoM.Scale(centerTextScaleFactor, centerTextScaleFactor)
-	drawImageOptions.GeoM.Translate(float64(simulation.WorldWidthUnits-textWidthPixels*centerTextScaleFactor)/2, simulation.WorldHeightUnits/2-120)
-	screenImage.DrawImage(game.centerTextImage, drawImageOptions)
+	drawImageOptions.GeoM.Scale(float64(scaleFactor), float64(scaleFactor))
+	drawImageOptions.GeoM.Translate(float64(simulation.WorldWidthUnits-textWidthPixels*scaleFactor)/2, topUnits)
+	screenImage.DrawImage(textImage, drawImageOptions)
 }
 
 func drawCrosshair(screenImage *ebiten.Image) {

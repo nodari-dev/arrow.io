@@ -9,6 +9,19 @@
 </style>
 </head>
 <body>
+<script>
+  // Let DevTools shortcuts reach the browser. Registered in the capture phase on window
+  // before the game starts, this runs before Ebitengine's key handlers; stopping propagation
+  // hides the key from the game, and not calling preventDefault keeps the browser's action.
+  const devToolsKeyCodes = new Set(["KeyI", "KeyJ", "KeyC"]);
+  window.addEventListener("keydown", (event) => {
+    const isWindowsOrLinuxShortcut = event.ctrlKey && event.shiftKey && devToolsKeyCodes.has(event.code);
+    const isMacShortcut = event.metaKey && event.altKey && devToolsKeyCodes.has(event.code);
+    if (event.key === "F12" || isWindowsOrLinuxShortcut || isMacShortcut) {
+      event.stopImmediatePropagation();
+    }
+  }, { capture: true });
+</script>
 <script src="wasm_exec.js"></script>
 <script>
   const go = new Go();

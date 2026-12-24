@@ -29,8 +29,8 @@ type game struct {
 	aimAngleRadians       float32
 	lastUpdateAt          time.Time
 	publishedStatus       string
-	centerTextImage       *ebiten.Image
-	centerTextCacheKey    string
+	centerTextImageCache  textImageCache
+	scoreTextImageCache   textImageCache
 	isDebugOverlayVisible bool
 }
 
@@ -104,6 +104,9 @@ func (game *game) sendLocalInput(now time.Time) {
 	playerInput := game.inputSequencer.NextPlayerInput(movementFlags, game.aimAngleRadians, ebiten.IsMouseButtonPressed(ebiten.MouseButtonLeft))
 	game.serverConnection.SendPlayerInput(playerInput)
 	game.roundTripEstimator.RecordInputSent(playerInput.SequenceNumber, now)
+	// latestPhase trails the server by about half a round trip. At Countdown -> Round the first
+	// inputs are applied here without movement while the server, already in Round, moves them;
+	// the next reconcile replays them in Round, giving a small, smoothed forward correction.
 	game.movementPredictor.ApplyLocalInput(playerInput, game.latestPhase())
 }
 
