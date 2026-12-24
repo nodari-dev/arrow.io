@@ -1,0 +1,81 @@
+package client
+
+import (
+	"arrowio/internal/simulation"
+)
+
+// MovementPredictor predicts the local player's movement and reconciles it with server state.
+type MovementPredictor struct {
+	previousPredictedPosition simulation.Vector
+	predictedPosition         simulation.Vector
+	correctionOffset          simulation.Vector
+	lastCorrectionDistance    float32
+	pendingInputs             []simulation.PlayerInput
+}
+
+func NewMovementPredictor() *MovementPredictor {
+	return &MovementPredictor{}
+}
+
+// ApplyLocalInput records the input as pending and moves the prediction one tick when movement is allowed.
+func (movementPredictor *MovementPredictor) ApplyLocalInput(playerInput simulation.PlayerInput, phase simulation.Phase) {
+	movementPredictor.previousPredictedPosition = movementPredictor.predictedPosition
+	if simulation.IsMovementAllowed(phase) {
+		movementPredictor.predictedPosition = simulation.MovePlayer(movementPredictor.predictedPosition, playerInput.MovementFlags)
+	}
+	movementPredictor.correctionOffset = movementPredictor.correctionOffset.Scale(CorrectionDecayFactorPerTick)
+	movementPredictor.pendingInputs = append(movementPredictor.pendingInputs, playerInput)
+	if overflowCount := len(movementPredictor.pendingInputs) - MaximumPendingInputCount; overflowCount > 0 {
+		movementPredictor.pendingInputs = append(movementPredictor.pendingInputs[:0], movementPredictor.pendingInputs[overflowCount:]...)
+	}
+}
+
+// ReconcileWithServerState restarts the prediction from the authoritative position and replays unacknowledged inputs.
+func (movementPredictor *MovementPredictor) ReconcileWithServerState(serverPosition simulation.Vector, lastAppliedInputSequenceNumber uint32, phase simulation.Phase) {
+	keptInputCount := 0
+	for _, pendingInput := range movementPredictor.pendingInputs {
+		if pendingInput.SequenceNumber > lastAppliedInputSequenceNumber {
+			movementPredictor.pendingInputs[keptInputCount] = pendingInput
+			keptInputCount++
+		}
+	}
+	movementPredictor.pendingInputs = movementPredictor.pendingInputs[:keptInputCount]
+
+	newPredictedPosition := serverPosition
+	if simulation.IsMovementAllowed(phase) {
+		for _, pendingInput := range movementPredictor.pendingInputs {
+			newPredictedPosition = simulation.MovePlayer(newPredictedPosition, pendingInput.MovementFlags)
+		}
+	}
+
+	positionShift := movementPredictor.predictedPosition.Subtract(newPredictedPosition)
+	movementPredictor.lastCorrectionDistance = positionShift.LengthUnits()
+	movementPredictor.correctionOffset = movementPredictor.correctionOffset.Add(positionShift)
+	if movementPredictor.correctionOffset.LengthUnits() > SnapCorrectionDistanceUnits {
+		movementPredictor.correctionOffset = simulation.Vector{}
+		movementPredictor.previousPredictedPosition = newPredictedPosition
+	} else {
+		movementPredictor.previousPredictedPosition = movementPredictor.previousPredictedPosition.Subtract(positionShift)
+	}
+	movementPredictor.predictedPosition = newPredictedPosition
+}
+
+func (movementPredictor *MovementPredictor) PredictedPosition() simulation.Vector {
+	return movementPredictor.predictedPosition
+}
+
+// DisplayedPosition interpolates between the last two predicted tick positions and adds the correction offset.
+func (movementPredictor *MovementPredictor) DisplayedPosition(tickFraction float32) simulation.Vector {
+	tickFraction = min(max(tickFraction, 0), 1)
+	tickMovement := movementPredictor.predictedPosition.Subtract(movementPredictor.previousPredictedPosition)
+	return movementPredictor.previousPredictedPosition.Add(tickMovement.Scale(tickFraction)).Add(movementPredictor.correctionOffset)
+}
+
+// LastCorrectionDistanceUnits is the length of the correction made by the latest reconcile.
+func (movementPredictor *MovementPredictor) LastCorrectionDistanceUnits() float32 {
+	return movementPredictor.lastCorrectionDistance
+}
+
+func (movementPredictor *MovementPredictor) PendingInputCount() int {
+	return len(movementPredictor.pendingInputs)
+}
