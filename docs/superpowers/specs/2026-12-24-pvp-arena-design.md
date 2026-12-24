@@ -245,6 +245,22 @@ keeps the rest of the code unaware of the generated types.
   winner, match winner), "Arena is full" or "Disconnected" when relevant.
 - Mouse cursor shown as a crosshair (builder's call on how).
 
+### Debug and testing aids (added by the user on 2026-12-24)
+
+- **F3 debug overlay** in the client: ping (round-trip time estimated from
+  input acknowledgements, no protocol change), server tick number, FPS,
+  size of the last prediction correction, pending (unacknowledged) input
+  count, own slot and phase. Off by default; F3 toggles it.
+- **Status hook for automation:** the client writes its current status
+  (`connecting`, `waiting`, `countdown`, `round`, `round-over`,
+  `match-over`, `full`, `disconnected`) to `globalThis.arrowioStatus`, so a
+  browser test can read what the canvas shows.
+- **Headless browser smoke test** (Go, `chromedp`, build tag `smoke`, not
+  part of plain `go test`): starts the server, opens the page in headless
+  Chromium, fails on page or console errors, checks the status goes to
+  `waiting` with one tab and `countdown` after a second tab, saves a
+  screenshot. Run with `make smoke`.
+
 ### Testing
 
 - Simulation: unit tests for normalized diagonal movement, sliding along
