@@ -45,7 +45,9 @@ fighting until one wins the match. It is the base for later features
 
 - Language: Go only (go1.27 is installed). Client built with
   `GOOS=js GOARCH=wasm`.
-- Transport: WebSockets, binary messages.
+- Transport: WebSockets, binary messages encoded with Protocol Buffers
+  (proto3, `google.golang.org/protobuf`). Changed by the user on 2026-12-24
+  after Task 5; it replaced the earlier hand-written little-endian layout.
 - Targets: current desktop Chrome, Firefox and Safari.
 - Code naming must follow `/home/danchyk/.claude/rules/naming.md`. Every
   subagent that writes or reviews code must read it. Example names in this
@@ -151,7 +153,7 @@ naming rules, for example `PlayerSpeedUnitsPerSecond`,
 cmd/server/            Go server: serves web/ files and the /ws endpoint
 cmd/client/            Go client, built to web/game.wasm
 internal/simulation/   shared game rules: pure, no I/O, no time.Now()
-internal/protocol/     binary message encoding and decoding
+internal/protocol/     protobuf schema, generated code, encode/decode wrappers
 web/                   index.html, wasm_exec.js, game.wasm (built)
 ```
 
@@ -209,24 +211,28 @@ web/                   index.html, wasm_exec.js, game.wasm (built)
 
 ### Messages
 
-Binary, little-endian. The first byte is the message type.
+Protocol Buffers (proto3), schema in `internal/protocol/arrowio.proto`, Go
+code generated with `protoc-gen-go` and committed. Every WebSocket binary
+frame holds exactly one envelope message: `ClientMessage` (client to
+server) or `ServerMessage` (server to client), each a `oneof` of the
+messages below. The envelope replaces the old type byte.
 
 Client to server:
-- `Input`: sequence number (uint32), movement flags (uint8: up, down, left,
-  right), aim angle in radians (float32), fire held (bool).
+- `Input`: sequence number, movement flags (up, down, left, right bits),
+  aim angle in radians (float), fire held (bool).
 
 Server to client:
-- `Welcome`: your slot (uint8), tick count per second (uint8).
-- `Rejected`: reason (uint8; only "full" for now). Server then closes.
-- `Snapshot`: tick number (uint32), phase (uint8), phase remaining
-  milliseconds (uint16), then for each of the 2 slots: present (bool),
-  position x and y (float32), aim angle (float32), health (uint8), round
-  win count (uint8), last applied input sequence (uint32); then arrow count
-  (uint16) and per arrow: id (uint32), owner slot (uint8), position x and y
-  (float32), velocity x and y (float32).
+- `Welcome`: your slot, tick count per second.
+- `Rejected`: reason (enum; only "full" for now). Server then closes.
+- `Snapshot`: tick number, phase (enum), phase remaining milliseconds, the
+  2 players (present, position, aim angle, health, round win count, last
+  applied input sequence), and the arrows (id, owner slot, position,
+  velocity).
 
-The protocol package owns both encode and decode for each message, used by
-both sides.
+Protobuf has no 8- or 16-bit integers, so those fields are `uint32` on the
+wire and the decoder rejects out-of-range values. The protocol package
+owns both encode and decode for each message, used by both sides, and
+keeps the rest of the code unaware of the generated types.
 
 ### Screen
 
