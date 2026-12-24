@@ -22,7 +22,17 @@ const (
 	// timedMessageBufferCount is the capacity of each per-connection channel of messages waiting for delivery;
 	// at very high simulated latency a full channel blocks the producer, which backpressures reads and drops snapshots.
 	timedMessageBufferCount = 64
+	// pingIntervalSeconds is how often the server pings each connection to find dead peers.
+	pingIntervalSeconds = 5
+	// pingTimeoutSeconds is how long a ping may wait for its pong before the connection is dropped.
+	pingTimeoutSeconds = 5
 )
+
+// pingTimingOptions sets the dead-peer check; tests shorten it.
+type pingTimingOptions struct {
+	pingIntervalDuration time.Duration
+	pingTimeoutDuration  time.Duration
+}
 
 // timedMessage is an outgoing message waiting for its simulated delivery time.
 type timedMessage struct {
@@ -38,16 +48,23 @@ type timedPlayerInput struct {
 
 // NewWebSocketHandler serves one player per WebSocket connection.
 func NewWebSocketHandler(matchRunner *MatchRunner, connectionLatencyOptions ConnectionLatencyOptions) http.Handler {
+	return newWebSocketHandler(matchRunner, connectionLatencyOptions, pingTimingOptions{
+		pingIntervalDuration: pingIntervalSeconds * time.Second,
+		pingTimeoutDuration:  pingTimeoutSeconds * time.Second,
+	})
+}
+
+func newWebSocketHandler(matchRunner *MatchRunner, connectionLatencyOptions ConnectionLatencyOptions, pingTimingOptions pingTimingOptions) http.Handler {
 	return http.HandlerFunc(func(responseWriter http.ResponseWriter, request *http.Request) {
 		webSocketConnection, err := websocket.Accept(responseWriter, request, nil)
 		if err != nil {
 			return
 		}
-		serveWebSocketConnection(request.Context(), webSocketConnection, matchRunner, connectionLatencyOptions)
+		serveWebSocketConnection(request.Context(), webSocketConnection, matchRunner, connectionLatencyOptions, pingTimingOptions)
 	})
 }
 
-func serveWebSocketConnection(requestContext context.Context, webSocketConnection *websocket.Conn, matchRunner *MatchRunner, connectionLatencyOptions ConnectionLatencyOptions) {
+func serveWebSocketConnection(requestContext context.Context, webSocketConnection *websocket.Conn, matchRunner *MatchRunner, connectionLatencyOptions ConnectionLatencyOptions, pingTimingOptions pingTimingOptions) {
 	webSocketConnection.SetReadLimit(MaximumIncomingMessageByteCount)
 
 	playerSlot, outgoingMessages, isJoined := matchRunner.JoinPlayer()
@@ -73,6 +90,9 @@ func serveWebSocketConnection(requestContext context.Context, webSocketConnectio
 	})
 	outgoingWaitGroup.Go(func() {
 		writeTimedMessages(connectionContext, webSocketConnection, timedOutgoingMessages)
+	})
+	outgoingWaitGroup.Go(func() {
+		pingUntilPeerFails(connectionContext, webSocketConnection, pingTimingOptions)
 	})
 
 	var delayedPlayerInputs chan timedPlayerInput
@@ -170,6 +190,29 @@ func writeTimedMessages(connectionContext context.Context, webSocketConnection *
 				return
 			}
 			if !writeWebSocketMessage(connectionContext, webSocketConnection, outgoingMessage.messageBytes) {
+				webSocketConnection.CloseNow()
+				return
+			}
+		}
+	}
+}
+
+// pingUntilPeerFails pings the peer at a fixed interval. A ping that gets no pong in time
+// drops the connection, which ends the read loop and frees the slot. It returns when the
+// connection context ends. Pongs are processed by the concurrent read loop.
+func pingUntilPeerFails(connectionContext context.Context, webSocketConnection *websocket.Conn, pingTimingOptions pingTimingOptions) {
+	pingTicker := time.NewTicker(pingTimingOptions.pingIntervalDuration)
+	defer pingTicker.Stop()
+	for {
+		select {
+		case <-connectionContext.Done():
+			return
+		case <-pingTicker.C:
+			pingContext, cancelPing := context.WithTimeout(connectionContext, pingTimingOptions.pingTimeoutDuration)
+			err := webSocketConnection.Ping(pingContext)
+			cancelPing()
+			if err != nil {
+				slog.Debug("websocket ping failed", "error", err)
 				webSocketConnection.CloseNow()
 				return
 			}

@@ -212,3 +212,61 @@ func TestWebSocketHandlerAcknowledgesInputWithSimulatedLatency(t *testing.T) {
 	}
 	t.Fatal("delayed input was never acknowledged")
 }
+
+func isSlotJoined(matchRunner *MatchRunner, playerSlot uint8) bool {
+	matchRunner.mutex.Lock()
+	defer matchRunner.mutex.Unlock()
+	return matchRunner.isJoinedBySlot[playerSlot]
+}
+
+func startShortPingTestServer(t *testing.T) (*httptest.Server, *MatchRunner) {
+	t.Helper()
+	matchRunner := NewMatchRunner()
+	httpServer := httptest.NewServer(newWebSocketHandler(matchRunner, ConnectionLatencyOptions{}, pingTimingOptions{
+		pingIntervalDuration: 20 * time.Millisecond,
+		pingTimeoutDuration:  50 * time.Millisecond,
+	}))
+	t.Cleanup(httpServer.Close)
+	return httpServer, matchRunner
+}
+
+func TestWebSocketHandlerDropsPeerThatStopsAnsweringPings(t *testing.T) {
+	httpServer, matchRunner := startShortPingTestServer(t)
+	webSocketConnection := dialTestServer(t, httpServer)
+	readWelcomeMessage(t, webSocketConnection)
+	// The client no longer reads, so it never answers pings.
+	deadline := time.Now().Add(testReadTimeout)
+	for isSlotJoined(matchRunner, 0) {
+		if time.Now().After(deadline) {
+			t.Fatal("dead peer still holds its slot")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestWebSocketHandlerKeepsPeerThatAnswersPings(t *testing.T) {
+	httpServer, matchRunner := startShortPingTestServer(t)
+	webSocketConnection := dialTestServer(t, httpServer)
+	readWelcomeMessage(t, webSocketConnection)
+	readContext, cancelRead := context.WithCancel(context.Background())
+	readDone := make(chan error, 1)
+	go func() {
+		for {
+			if _, _, err := webSocketConnection.Read(readContext); err != nil {
+				readDone <- err
+				return
+			}
+		}
+	}()
+	time.Sleep(300 * time.Millisecond) // about 15 ping intervals
+	if !isSlotJoined(matchRunner, 0) {
+		t.Fatal("live peer was dropped")
+	}
+	select {
+	case err := <-readDone:
+		t.Fatalf("connection ended: %v", err)
+	default:
+	}
+	cancelRead()
+	<-readDone
+}
