@@ -1,6 +1,7 @@
 package client
 
 import (
+	"math"
 	"time"
 
 	"arrowio/internal/protocol"
@@ -30,8 +31,15 @@ type bufferedSnapshot struct {
 }
 
 // SnapshotBuffer holds recent snapshots and renders a view slightly in the past.
+//
+// The render tick comes from a smoothed clock rather than from the newest snapshot's arrival
+// time, so network jitter does not make the opponent and arrows stutter: the clock advances
+// with real time and is nudged a little toward the target each frame, snapping only when far off.
 type SnapshotBuffer struct {
-	snapshots []bufferedSnapshot
+	snapshots          []bufferedSnapshot
+	renderTickNumber   float64
+	lastInterpolatedAt time.Time
+	hasRenderClock     bool
 }
 
 // NewSnapshotBuffer returns an empty buffer.
@@ -58,16 +66,15 @@ func (snapshotBuffer *SnapshotBuffer) LatestSnapshot() (protocol.SnapshotMessage
 	return snapshotBuffer.snapshots[len(snapshotBuffer.snapshots)-1].snapshotMessage, true
 }
 
-// InterpolateView returns the view at the render tick, clamped to the held snapshots.
+// InterpolateView advances the render clock to now and returns the view at the render tick,
+// clamped to the held snapshots. Call it once per rendered frame.
 func (snapshotBuffer *SnapshotBuffer) InterpolateView(now time.Time) (InterpolatedView, bool) {
 	bufferedSnapshotCount := len(snapshotBuffer.snapshots)
 	if bufferedSnapshotCount == 0 {
 		return InterpolatedView{}, false
 	}
-	newestBufferedSnapshot := snapshotBuffer.snapshots[bufferedSnapshotCount-1]
-	newestSnapshotMessage := newestBufferedSnapshot.snapshotMessage
-	elapsedSeconds := now.Sub(newestBufferedSnapshot.receivedAt).Seconds()
-	renderTickNumber := float64(newestSnapshotMessage.TickNumber) + elapsedSeconds*simulation.TickCountPerSecond - InterpolationDelayTickCount
+	newestSnapshotMessage := snapshotBuffer.snapshots[bufferedSnapshotCount-1].snapshotMessage
+	renderTickNumber := snapshotBuffer.advanceRenderClock(now)
 
 	oldestSnapshotMessage := snapshotBuffer.snapshots[0].snapshotMessage
 	if renderTickNumber <= float64(oldestSnapshotMessage.TickNumber) {
@@ -85,6 +92,28 @@ func (snapshotBuffer *SnapshotBuffer) InterpolateView(now time.Time) (Interpolat
 		}
 	}
 	return viewFromSnapshots(oldestSnapshotMessage, oldestSnapshotMessage, 0), true
+}
+
+// advanceRenderClock moves the render tick forward by the real time since the last frame, then
+// eases it toward the target: the newest tick, minus the interpolation delay, plus the time since
+// that snapshot arrived. The first call, and any call further than the drift limit, snaps to the target.
+func (snapshotBuffer *SnapshotBuffer) advanceRenderClock(now time.Time) float64 {
+	newestBufferedSnapshot := snapshotBuffer.snapshots[len(snapshotBuffer.snapshots)-1]
+	sinceNewestSnapshotSeconds := now.Sub(newestBufferedSnapshot.receivedAt).Seconds()
+	targetRenderTickNumber := float64(newestBufferedSnapshot.snapshotMessage.TickNumber) - InterpolationDelayTickCount + sinceNewestSnapshotSeconds*simulation.TickCountPerSecond
+
+	if snapshotBuffer.hasRenderClock {
+		sinceLastFrameSeconds := max(now.Sub(snapshotBuffer.lastInterpolatedAt).Seconds(), 0)
+		snapshotBuffer.renderTickNumber += sinceLastFrameSeconds * simulation.TickCountPerSecond
+	}
+	if driftTickCount := targetRenderTickNumber - snapshotBuffer.renderTickNumber; !snapshotBuffer.hasRenderClock || math.Abs(driftTickCount) > MaximumRenderClockDriftTickCount {
+		snapshotBuffer.renderTickNumber = targetRenderTickNumber
+	} else {
+		snapshotBuffer.renderTickNumber += driftTickCount * RenderClockCorrectionFactorPerFrame
+	}
+	snapshotBuffer.hasRenderClock = true
+	snapshotBuffer.lastInterpolatedAt = now
+	return snapshotBuffer.renderTickNumber
 }
 
 func viewFromSnapshots(earlierSnapshotMessage protocol.SnapshotMessage, laterSnapshotMessage protocol.SnapshotMessage, fraction float32) InterpolatedView {

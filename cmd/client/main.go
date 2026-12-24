@@ -11,7 +11,6 @@ import (
 	"github.com/hajimehoshi/ebiten/v2"
 
 	"arrowio/internal/client"
-	"arrowio/internal/protocol"
 	"arrowio/internal/simulation"
 )
 
@@ -36,8 +35,8 @@ func main() {
 }
 
 // closedServerMessages stands in for a connection that never opened: the game reads it as a disconnect.
-func closedServerMessages() <-chan protocol.ServerMessage {
-	closedChannel := make(chan protocol.ServerMessage)
+func closedServerMessages() <-chan client.ReceivedServerMessage {
+	closedChannel := make(chan client.ReceivedServerMessage)
 	close(closedChannel)
 	return closedChannel
 }

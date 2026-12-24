@@ -18,7 +18,7 @@ import (
 // game is the Ebitengine game: it owns the connection state and drives prediction, interpolation and drawing.
 type game struct {
 	serverConnection   *client.ServerConnection
-	serverMessages     <-chan protocol.ServerMessage
+	serverMessages     <-chan client.ReceivedServerMessage
 	inputSequencer     client.InputSequencer
 	movementPredictor  *client.MovementPredictor
 	snapshotBuffer     *client.SnapshotBuffer
@@ -34,7 +34,7 @@ type game struct {
 	isDebugOverlayVisible bool
 }
 
-func newGame(serverConnection *client.ServerConnection, serverMessages <-chan protocol.ServerMessage) *game {
+func newGame(serverConnection *client.ServerConnection, serverMessages <-chan client.ReceivedServerMessage) *game {
 	return &game{
 		serverConnection:   serverConnection,
 		serverMessages:     serverMessages,
@@ -48,7 +48,7 @@ func newGame(serverConnection *client.ServerConnection, serverMessages <-chan pr
 func (game *game) Update() error {
 	now := time.Now()
 	game.lastUpdateAt = now
-	game.drainServerMessages(now)
+	game.drainServerMessages()
 	if game.connectionState.HasWelcome && !game.connectionState.IsFull && !game.connectionState.IsDisconnected {
 		game.sendLocalInput(now)
 	}
@@ -57,22 +57,22 @@ func (game *game) Update() error {
 	return nil
 }
 
-func (game *game) drainServerMessages(now time.Time) {
+func (game *game) drainServerMessages() {
 	for {
 		select {
-		case serverMessage, isOpen := <-game.serverMessages:
+		case receivedServerMessage, isOpen := <-game.serverMessages:
 			if !isOpen {
 				game.connectionState.IsDisconnected = true
 				return
 			}
-			game.handleServerMessage(serverMessage, now)
+			game.handleServerMessage(receivedServerMessage.ServerMessage, receivedServerMessage.ReceivedAt)
 		default:
 			return
 		}
 	}
 }
 
-func (game *game) handleServerMessage(serverMessage protocol.ServerMessage, now time.Time) {
+func (game *game) handleServerMessage(serverMessage protocol.ServerMessage, receivedAt time.Time) {
 	switch message := serverMessage.(type) {
 	case protocol.WelcomeMessage:
 		game.connectionState.HasWelcome = true
@@ -80,12 +80,12 @@ func (game *game) handleServerMessage(serverMessage protocol.ServerMessage, now 
 	case protocol.RejectedMessage:
 		game.connectionState.IsFull = true
 	case protocol.SnapshotMessage:
-		game.snapshotBuffer.AddSnapshot(message, now)
+		game.snapshotBuffer.AddSnapshot(message, receivedAt)
 		if !game.connectionState.HasWelcome {
 			return
 		}
 		ownSnapshotPlayer := message.Players[game.playerSlot]
-		game.roundTripEstimator.RecordInputAcknowledged(ownSnapshotPlayer.LastAppliedInputSequenceNumber, now)
+		game.roundTripEstimator.RecordInputAcknowledged(ownSnapshotPlayer.LastAppliedInputSequenceNumber, receivedAt)
 		game.movementPredictor.ReconcileWithServerState(ownSnapshotPlayer.Position, ownSnapshotPlayer.LastAppliedInputSequenceNumber, message.Phase)
 	}
 }

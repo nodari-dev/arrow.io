@@ -15,6 +15,10 @@ const (
 	InterpolationDelayTickCount = 3
 	// MaximumBufferedSnapshotCount is how many snapshots the buffer holds.
 	MaximumBufferedSnapshotCount = 30
+	// RenderClockCorrectionFactorPerFrame is the share of the gap to the target render tick closed on each rendered frame.
+	RenderClockCorrectionFactorPerFrame = 0.1
+	// MaximumRenderClockDriftTickCount is the gap to the target render tick above which the render clock snaps.
+	MaximumRenderClockDriftTickCount = 2
 )
 
 // InputSequencer numbers local inputs, starting at 1.

@@ -54,11 +54,14 @@ func TestConnectToServerReceivesWelcome(t *testing.T) {
 	isInputApplied := false
 	for !receivedWelcome || !isInputApplied {
 		select {
-		case serverMessage, isOpen := <-serverConnection.ServerMessages():
+		case receivedServerMessage, isOpen := <-serverConnection.ServerMessages():
 			if !isOpen {
 				t.Fatal("channel closed early")
 			}
-			switch typedMessage := serverMessage.(type) {
+			if receivedServerMessage.ReceivedAt.IsZero() {
+				t.Fatal("message has no arrival time")
+			}
+			switch typedMessage := receivedServerMessage.ServerMessage.(type) {
 			case protocol.WelcomeMessage:
 				if typedMessage.PlayerSlot != 0 {
 					t.Fatalf("slot = %d", typedMessage.PlayerSlot)
@@ -108,6 +111,67 @@ func TestServerMessagesClosesWhenServerCloses(t *testing.T) {
 			}
 		case <-testTimeoutChannel:
 			t.Fatal("ServerMessages not closed after server closed")
+		}
+	}
+}
+
+func TestReaderKeepsNewestSnapshotsWhenNotDrained(t *testing.T) {
+	const snapshotCount = 200
+	serverDone := make(chan error, 1)
+	httpServer := httptest.NewServer(http.HandlerFunc(func(responseWriter http.ResponseWriter, request *http.Request) {
+		webSocketConnection, err := websocket.Accept(responseWriter, request, nil)
+		if err != nil {
+			serverDone <- err
+			return
+		}
+		writeContext, cancelWrite := context.WithTimeout(request.Context(), testTimeout)
+		defer cancelWrite()
+		if err := webSocketConnection.Write(writeContext, websocket.MessageBinary, protocol.EncodeWelcomeMessage(protocol.WelcomeMessage{PlayerSlot: 1, TickCountPerSecond: simulation.TickCountPerSecond})); err != nil {
+			serverDone <- err
+			return
+		}
+		for tickNumber := uint32(1); tickNumber <= snapshotCount; tickNumber++ {
+			if err := webSocketConnection.Write(writeContext, websocket.MessageBinary, protocol.EncodeSnapshotMessage(protocol.SnapshotMessage{TickNumber: tickNumber})); err != nil {
+				serverDone <- err
+				return
+			}
+		}
+		// The close handshake completes only after the client's reader has read every frame before it.
+		serverDone <- webSocketConnection.Close(websocket.StatusNormalClosure, "done")
+	}))
+	defer httpServer.Close()
+
+	connectContext, cancelConnect := context.WithTimeout(context.Background(), testTimeout)
+	defer cancelConnect()
+	serverConnection, err := ConnectToServer(connectContext, "ws"+strings.TrimPrefix(httpServer.URL, "http"))
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	defer serverConnection.CloseServerConnection()
+
+	select {
+	case err := <-serverDone:
+		if err != nil {
+			t.Fatalf("server: %v (reader blocked?)", err)
+		}
+	case <-time.After(testTimeout):
+		t.Fatal("server did not finish: reader blocked on a full channel")
+	}
+
+	var receivedServerMessages []ReceivedServerMessage
+	for receivedServerMessage := range serverConnection.ServerMessages() {
+		receivedServerMessages = append(receivedServerMessages, receivedServerMessage)
+	}
+	if len(receivedServerMessages) != serverMessageBufferCount {
+		t.Fatalf("buffered %d messages, want %d", len(receivedServerMessages), serverMessageBufferCount)
+	}
+	if _, isWelcome := receivedServerMessages[0].ServerMessage.(protocol.WelcomeMessage); !isWelcome {
+		t.Fatalf("first message %T, want welcome kept", receivedServerMessages[0].ServerMessage)
+	}
+	for index, receivedServerMessage := range receivedServerMessages[1:] {
+		snapshotMessage, isSnapshot := receivedServerMessage.ServerMessage.(protocol.SnapshotMessage)
+		if wantTickNumber := uint32(snapshotCount - serverMessageBufferCount + 2 + index); !isSnapshot || snapshotMessage.TickNumber != wantTickNumber {
+			t.Fatalf("message %d = %+v, want snapshot of tick %d", index+1, receivedServerMessage.ServerMessage, wantTickNumber)
 		}
 	}
 }

@@ -117,3 +117,89 @@ func TestInterpolateViewUsesEarlierSnapshotHealth(t *testing.T) {
 		t.Fatalf("health = %d, want 100 (earlier snapshot)", got)
 	}
 }
+
+// renderTickNumbersUnderJitter feeds snapshots sent every tick that arrive 50 ms later plus a
+// deterministic jitter of up to 30 ms either way (never out of order), renders at 60 frames per
+// second, and returns the render tick of every frame.
+func renderTickNumbersUnderJitter(snapshotBuffer *SnapshotBuffer, frameCount int) []float64 {
+	const (
+		baseDelayMilliseconds     = 50
+		maximumJitterMilliseconds = 30
+	)
+	startedAt := time.Unix(1000, 0)
+	tickDuration := time.Second / simulation.TickCountPerSecond
+	frameDuration := time.Second / 60
+	jitterFractions := []float64{0.9, -0.7, 0.1, -1, 0.5, 1, -0.3, -0.9, 0.7, 0, -0.5, 0.3}
+
+	var arrivalTimes []time.Time
+	previousArrivalTime := startedAt
+	for tickIndex := range frameCount {
+		jitterDuration := time.Duration(jitterFractions[tickIndex%len(jitterFractions)] * maximumJitterMilliseconds * float64(time.Millisecond))
+		arrivalTime := startedAt.Add(time.Duration(tickIndex)*tickDuration + baseDelayMilliseconds*time.Millisecond + jitterDuration)
+		if arrivalTime.Before(previousArrivalTime) {
+			arrivalTime = previousArrivalTime
+		}
+		arrivalTimes = append(arrivalTimes, arrivalTime)
+		previousArrivalTime = arrivalTime
+	}
+
+	var renderTickNumbers []float64
+	nextTickIndex := 0
+	for frameIndex := range frameCount {
+		frameTime := startedAt.Add(time.Duration(frameIndex) * frameDuration)
+		for nextTickIndex < len(arrivalTimes) && !arrivalTimes[nextTickIndex].After(frameTime) {
+			snapshotBuffer.AddSnapshot(newSnapshotMessageAtTick(uint32(nextTickIndex+1), float32(nextTickIndex)), arrivalTimes[nextTickIndex])
+			nextTickIndex++
+		}
+		if _, hasView := snapshotBuffer.InterpolateView(frameTime); hasView {
+			renderTickNumbers = append(renderTickNumbers, snapshotBuffer.renderTickNumber)
+		}
+	}
+	return renderTickNumbers
+}
+
+func TestRenderClockAdvancesSmoothlyUnderJitter(t *testing.T) {
+	const expectedStepTickCount = float64(simulation.TickCountPerSecond) / 60
+	renderTickNumbers := renderTickNumbersUnderJitter(NewSnapshotBuffer(), 300)
+	const warmUpFrameCount = 30
+	for frameIndex := warmUpFrameCount; frameIndex < len(renderTickNumbers); frameIndex++ {
+		stepTickCount := renderTickNumbers[frameIndex] - renderTickNumbers[frameIndex-1]
+		if stepTickCount <= 0 || math.Abs(stepTickCount-expectedStepTickCount) > 0.3 {
+			t.Fatalf("frame %d: render tick stepped by %.3f, want about %.3f", frameIndex, stepTickCount, expectedStepTickCount)
+		}
+	}
+}
+
+func TestRenderClockSnapsOnLargeGap(t *testing.T) {
+	snapshotBuffer := NewSnapshotBuffer()
+	receivedAt := time.Unix(1000, 0)
+	snapshotBuffer.AddSnapshot(newSnapshotMessageAtTick(10, 0), receivedAt)
+	snapshotBuffer.AddSnapshot(newSnapshotMessageAtTick(11, 30), receivedAt)
+	snapshotBuffer.InterpolateView(receivedAt)
+	if snapshotBuffer.renderTickNumber != 11-InterpolationDelayTickCount {
+		t.Fatalf("first frame render tick = %v, want %v (snap)", snapshotBuffer.renderTickNumber, 11-InterpolationDelayTickCount)
+	}
+
+	jumpedAt := receivedAt.Add(time.Second / 60)
+	snapshotBuffer.AddSnapshot(newSnapshotMessageAtTick(71, 60), jumpedAt)
+	snapshotBuffer.InterpolateView(jumpedAt)
+	if want := float64(71 - InterpolationDelayTickCount); snapshotBuffer.renderTickNumber != want {
+		t.Fatalf("render tick after gap = %v, want %v (snap)", snapshotBuffer.renderTickNumber, want)
+	}
+}
+
+func TestRenderClockEasesTowardSmallDrift(t *testing.T) {
+	snapshotBuffer := NewSnapshotBuffer()
+	receivedAt := time.Unix(1000, 0)
+	snapshotBuffer.AddSnapshot(newSnapshotMessageAtTick(10, 0), receivedAt)
+	snapshotBuffer.AddSnapshot(newSnapshotMessageAtTick(20, 0), receivedAt)
+	snapshotBuffer.InterpolateView(receivedAt)
+	// One tick later the clock reads 18, but tick 21 arrives one tick late, so the target is 17:
+	// the clock closes 10% of that gap instead of jumping.
+	tickDuration := time.Second / simulation.TickCountPerSecond
+	snapshotBuffer.AddSnapshot(newSnapshotMessageAtTick(21, 0), receivedAt.Add(2*tickDuration))
+	snapshotBuffer.InterpolateView(receivedAt.Add(tickDuration))
+	if want := 18 - RenderClockCorrectionFactorPerFrame; math.Abs(snapshotBuffer.renderTickNumber-want) > 1e-6 {
+		t.Fatalf("render tick = %v, want %v", snapshotBuffer.renderTickNumber, want)
+	}
+}
