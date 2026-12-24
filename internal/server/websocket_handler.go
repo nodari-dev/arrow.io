@@ -17,10 +17,11 @@ import (
 const (
 	// MaximumIncomingMessageByteCount is the largest client message the server reads.
 	MaximumIncomingMessageByteCount = 256
-	// WriteTimeoutSeconds bounds one WebSocket write.
-	WriteTimeoutSeconds = 5
-	// TimedMessageBufferCount is the capacity of each per-connection channel of messages waiting for delivery.
-	TimedMessageBufferCount = 64
+	// writeTimeoutSeconds bounds one WebSocket write.
+	writeTimeoutSeconds = 5
+	// timedMessageBufferCount is the capacity of each per-connection channel of messages waiting for delivery;
+	// at very high simulated latency a full channel blocks the producer, which backpressures reads and drops snapshots.
+	timedMessageBufferCount = 64
 )
 
 // timedMessage is an outgoing message waiting for its simulated delivery time.
@@ -64,7 +65,7 @@ func serveWebSocketConnection(requestContext context.Context, webSocketConnectio
 	incomingMessageDelayer := NewMessageDelayer(connectionLatencyOptions, rand.New(rand.NewPCG(rand.Uint64(), rand.Uint64())))
 
 	welcomeBytes := protocol.EncodeWelcomeMessage(protocol.WelcomeMessage{PlayerSlot: playerSlot, TickCountPerSecond: simulation.TickCountPerSecond})
-	timedOutgoingMessages := make(chan timedMessage, TimedMessageBufferCount)
+	timedOutgoingMessages := make(chan timedMessage, timedMessageBufferCount)
 
 	var outgoingWaitGroup sync.WaitGroup
 	outgoingWaitGroup.Go(func() {
@@ -77,7 +78,7 @@ func serveWebSocketConnection(requestContext context.Context, webSocketConnectio
 	var delayedPlayerInputs chan timedPlayerInput
 	var incomingWaitGroup sync.WaitGroup
 	if connectionLatencyOptions != (ConnectionLatencyOptions{}) {
-		delayedPlayerInputs = make(chan timedPlayerInput, TimedMessageBufferCount)
+		delayedPlayerInputs = make(chan timedPlayerInput, timedMessageBufferCount)
 		incomingWaitGroup.Go(func() {
 			deliverTimedPlayerInputs(connectionContext, matchRunner, playerSlot, delayedPlayerInputs)
 		})
@@ -136,7 +137,7 @@ func deliverTimedPlayerInputs(connectionContext context.Context, matchRunner *Ma
 // delivery time the moment it is produced, so waiting to write does not add up.
 func stampOutgoingMessages(connectionContext context.Context, welcomeBytes []byte, outgoingMessages <-chan []byte, outgoingMessageDelayer *MessageDelayer, timedOutgoingMessages chan<- timedMessage) {
 	defer close(timedOutgoingMessages)
-	send := func(messageBytes []byte) bool {
+	sendTimedMessage := func(messageBytes []byte) bool {
 		select {
 		case timedOutgoingMessages <- timedMessage{deliveryTime: outgoingMessageDelayer.ComputeDeliveryTime(time.Now()), messageBytes: messageBytes}:
 			return true
@@ -144,11 +145,11 @@ func stampOutgoingMessages(connectionContext context.Context, welcomeBytes []byt
 			return false
 		}
 	}
-	if !send(welcomeBytes) {
+	if !sendTimedMessage(welcomeBytes) {
 		return
 	}
 	for messageBytes := range outgoingMessages {
-		if !send(messageBytes) {
+		if !sendTimedMessage(messageBytes) {
 			return
 		}
 	}
@@ -177,7 +178,7 @@ func writeTimedMessages(connectionContext context.Context, webSocketConnection *
 }
 
 func writeWebSocketMessage(parentContext context.Context, webSocketConnection *websocket.Conn, messageBytes []byte) bool {
-	writeContext, cancelWrite := context.WithTimeout(parentContext, WriteTimeoutSeconds*time.Second)
+	writeContext, cancelWrite := context.WithTimeout(parentContext, writeTimeoutSeconds*time.Second)
 	defer cancelWrite()
 	if err := webSocketConnection.Write(writeContext, websocket.MessageBinary, messageBytes); err != nil {
 		slog.Debug("websocket write failed", "error", err)

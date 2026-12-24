@@ -15,7 +15,10 @@ import (
 	"arrowio/internal/server"
 )
 
-const shutdownTimeoutSeconds = 5
+const (
+	shutdownTimeoutSeconds   = 5
+	readHeaderTimeoutSeconds = 5
+)
 
 func main() {
 	address := flag.String("address", ":8080", "listen address")
@@ -36,13 +39,17 @@ func main() {
 		SimulatedLatencyMilliseconds: *simulatedLatencyMilliseconds,
 		SimulatedJitterMilliseconds:  *simulatedJitterMilliseconds,
 	}))
-	httpServer := &http.Server{Addr: *address, Handler: serveMux}
+	httpServer := &http.Server{Addr: *address, Handler: serveMux, ReadHeaderTimeout: readHeaderTimeoutSeconds * time.Second}
 
+	shutdownDone := make(chan struct{})
 	go func() {
+		defer close(shutdownDone)
 		<-shutdownContext.Done()
 		gracefulContext, cancelGraceful := context.WithTimeout(context.Background(), shutdownTimeoutSeconds*time.Second)
 		defer cancelGraceful()
-		httpServer.Shutdown(gracefulContext)
+		if err := httpServer.Shutdown(gracefulContext); err != nil {
+			slog.Error("shutdown failed", "error", err)
+		}
 	}()
 
 	slog.Info("listening", "address", *address)
@@ -50,4 +57,6 @@ func main() {
 		slog.Error("server failed", "error", err)
 		os.Exit(1)
 	}
+	<-shutdownDone
+	slog.Info("stopped")
 }

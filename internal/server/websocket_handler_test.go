@@ -131,15 +131,21 @@ func TestWebSocketHandlerMovesPlayerFromInput(t *testing.T) {
 func TestWebSocketHandlerIgnoresMalformedInput(t *testing.T) {
 	httpServer := startTestServer(t, ConnectionLatencyOptions{})
 	webSocketConnection := dialTestServer(t, httpServer)
+	otherConnection := dialTestServer(t, httpServer)
 	readWelcomeMessage(t, webSocketConnection)
+	readWelcomeMessage(t, otherConnection)
 	writeBinaryMessage(t, webSocketConnection, []byte{0xff, 0xff, 0xff})
 	writeBinaryMessage(t, webSocketConnection, []byte{})
-	nonFiniteAimPlayerInput := newRightMovementPlayerInput(1)
+	// A server envelope is an unknown message type for the server.
+	writeBinaryMessage(t, webSocketConnection, protocol.EncodeWelcomeMessage(protocol.WelcomeMessage{PlayerSlot: 1, TickCountPerSecond: 30}))
+	// The NaN input has a higher sequence number: if it were accepted, the valid input 3 would be dropped as stale.
+	nonFiniteAimPlayerInput := newRightMovementPlayerInput(5)
 	nonFiniteAimPlayerInput.AimAngleRadians = float32(math.NaN())
 	writeBinaryMessage(t, webSocketConnection, protocol.EncodeInputMessage(nonFiniteAimPlayerInput))
-	writeBinaryMessage(t, webSocketConnection, protocol.EncodeInputMessage(newRightMovementPlayerInput(2)))
+	writeBinaryMessage(t, webSocketConnection, protocol.EncodeInputMessage(newRightMovementPlayerInput(3)))
 	for range 60 {
-		if readSnapshotMessage(t, webSocketConnection).Players[0].LastAppliedInputSequenceNumber == 2 {
+		if readSnapshotMessage(t, webSocketConnection).Players[0].LastAppliedInputSequenceNumber == 3 {
+			readSnapshotMessage(t, otherConnection)
 			return
 		}
 	}
@@ -148,24 +154,20 @@ func TestWebSocketHandlerIgnoresMalformedInput(t *testing.T) {
 
 func TestWebSocketHandlerClosesOversizedMessage(t *testing.T) {
 	httpServer := startTestServer(t, ConnectionLatencyOptions{})
-	webSocketConnection := dialTestServer(t, httpServer)
-	readWelcomeMessage(t, webSocketConnection)
-	writeBinaryMessage(t, webSocketConnection, make([]byte, 1024))
+	firstConnection := dialTestServer(t, httpServer)
+	secondConnection := dialTestServer(t, httpServer)
+	readWelcomeMessage(t, firstConnection)
+	readWelcomeMessage(t, secondConnection)
+	writeBinaryMessage(t, firstConnection, make([]byte, 1024))
 	deadline := time.Now().Add(testReadTimeout)
-	for {
-		readContext, cancelRead := context.WithDeadline(context.Background(), deadline)
-		_, _, err := webSocketConnection.Read(readContext)
-		isTimedOut := readContext.Err() != nil
-		cancelRead()
-		if err != nil {
-			if isTimedOut {
-				t.Fatal("connection was not closed after oversized message")
-			}
-			break
+	for time.Now().Before(deadline) {
+		replacementConnection := dialTestServer(t, httpServer)
+		if welcomeMessage, isWelcome := readServerMessage(t, replacementConnection).(protocol.WelcomeMessage); isWelcome && welcomeMessage.PlayerSlot == 0 {
+			return
 		}
+		time.Sleep(20 * time.Millisecond)
 	}
-	replacementConnection := dialTestServer(t, httpServer)
-	readWelcomeMessage(t, replacementConnection)
+	t.Fatal("slot 0 was never freed after oversized message")
 }
 
 func TestWebSocketHandlerFreesSlotOnDisconnect(t *testing.T) {
@@ -196,4 +198,17 @@ func TestWebSocketHandlerDelaysMessagesWithSimulatedLatency(t *testing.T) {
 	if elapsed := time.Since(startTime); elapsed < 100*time.Millisecond {
 		t.Fatalf("welcome arrived after %v, want at least 100ms", elapsed)
 	}
+}
+
+func TestWebSocketHandlerAcknowledgesInputWithSimulatedLatency(t *testing.T) {
+	httpServer := startTestServer(t, ConnectionLatencyOptions{SimulatedLatencyMilliseconds: 100, SimulatedJitterMilliseconds: 10})
+	webSocketConnection := dialTestServer(t, httpServer)
+	readWelcomeMessage(t, webSocketConnection)
+	writeBinaryMessage(t, webSocketConnection, protocol.EncodeInputMessage(newRightMovementPlayerInput(1)))
+	for range 60 {
+		if readSnapshotMessage(t, webSocketConnection).Players[0].LastAppliedInputSequenceNumber == 1 {
+			return
+		}
+	}
+	t.Fatal("delayed input was never acknowledged")
 }
