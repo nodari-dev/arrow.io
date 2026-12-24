@@ -8,7 +8,8 @@ func (rectangle Rectangle) OverlapsCircle(center Vector, radiusUnits float32) bo
 	closestXUnits := min(max(center.X, rectangle.Minimum.X), rectangle.Maximum.X)
 	closestYUnits := min(max(center.Y, rectangle.Minimum.Y), rectangle.Maximum.Y)
 	offset := Vector{center.X - closestXUnits, center.Y - closestYUnits}
-	return offset.X*offset.X+offset.Y*offset.Y < radiusUnits*radiusUnits
+	// The float32 conversions round each square so the sum is never fused into a multiply-add.
+	return float32(offset.X*offset.X)+float32(offset.Y*offset.Y) < float32(radiusUnits*radiusUnits)
 }
 
 // ArenaWalls is mirror-symmetric around X = WorldWidthUnits / 2.
