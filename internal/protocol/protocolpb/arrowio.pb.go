@@ -303,7 +303,7 @@ type isClientMessage_Message interface {
 }
 
 type ClientMessage_Input struct {
-	Input *InputMessage `protobuf:"bytes,1,opt,name=input,proto3,oneof"`
+	Input *InputMessage `protobuf:"bytes,10,opt,name=input,proto3,oneof"`
 }
 
 func (*ClientMessage_Input) isClientMessage_Message() {}
@@ -746,7 +746,8 @@ const file_internal_protocol_arrowio_proto_rawDesc = "" +
 	"\fis_fire_held\x18\x04 \x01(\bR\n" +
 	"isFireHeld\"L\n" +
 	"\rClientMessage\x120\n" +
-	"\x05input\x18\x01 \x01(\v2\x18.arrowio.v1.InputMessageH\x00R\x05inputB\t\n" +
+	"\x05input\x18\n" +
+	" \x01(\v2\x18.arrowio.v1.InputMessageH\x00R\x05inputB\t\n" +
 	"\amessage\"d\n" +
 	"\x0eWelcomeMessage\x12\x1f\n" +
 	"\vplayer_slot\x18\x01 \x01(\rR\n" +

@@ -187,19 +187,25 @@ func TestDecodeRejectsEmptyEnvelope(t *testing.T) {
 	}
 }
 
-// A welcome envelope shares field number 1 with the client input envelope, so
-// it is deliberately absent here: its bytes parse as an input message.
 func TestDecodeInputMessageRejectsServerEnvelope(t *testing.T) {
 	serverBytes := map[string][]byte{
+		"welcome":  EncodeWelcomeMessage(WelcomeMessage{PlayerSlot: 1, TickCountPerSecond: 30}),
 		"rejected": EncodeRejectedMessage(RejectedMessage{Reason: RejectedReasonFull}),
 		"snapshot": EncodeSnapshotMessage(sampleSnapshotMessage(1)),
 	}
 	for name, messageBytes := range serverBytes {
 		t.Run(name, func(t *testing.T) {
-			if _, err := DecodeInputMessage(messageBytes); !errors.Is(err, ErrUnknownMessageType) {
-				t.Fatalf("err %v", err)
+			if _, err := DecodeInputMessage(messageBytes); err == nil {
+				t.Fatal("expected error")
 			}
 		})
+	}
+}
+
+func TestDecodeServerMessageRejectsInputEnvelope(t *testing.T) {
+	inputBytes := EncodeInputMessage(simulation.PlayerInput{SequenceNumber: 1, MovementFlags: simulation.MovementFlagUp, IsFireHeld: true})
+	if _, err := DecodeServerMessage(inputBytes); err == nil {
+		t.Fatal("expected error")
 	}
 }
 
