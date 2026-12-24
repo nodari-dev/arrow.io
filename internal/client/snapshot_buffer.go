@@ -7,6 +7,7 @@ import (
 	"arrowio/internal/simulation"
 )
 
+// InterpolatedArrow is an arrow at the render tick.
 type InterpolatedArrow struct {
 	ArrowID   uint32
 	OwnerSlot uint8
@@ -14,6 +15,7 @@ type InterpolatedArrow struct {
 	Velocity  simulation.Vector
 }
 
+// InterpolatedView is the world at the render tick.
 type InterpolatedView struct {
 	PlayerPositions       [simulation.PlayerSlotCount]simulation.Vector
 	PlayerAimAngleRadians [simulation.PlayerSlotCount]float32
@@ -30,13 +32,14 @@ type SnapshotBuffer struct {
 	snapshots []bufferedSnapshot
 }
 
+// NewSnapshotBuffer returns an empty buffer.
 func NewSnapshotBuffer() *SnapshotBuffer {
 	return &SnapshotBuffer{}
 }
 
 // AddSnapshot stores a snapshot unless its tick is not newer than the newest held.
 func (snapshotBuffer *SnapshotBuffer) AddSnapshot(snapshotMessage protocol.SnapshotMessage, receivedAt time.Time) {
-	if count := len(snapshotBuffer.snapshots); count > 0 && snapshotMessage.TickNumber <= snapshotBuffer.snapshots[count-1].snapshotMessage.TickNumber {
+	if bufferedSnapshotCount := len(snapshotBuffer.snapshots); bufferedSnapshotCount > 0 && snapshotMessage.TickNumber <= snapshotBuffer.snapshots[bufferedSnapshotCount-1].snapshotMessage.TickNumber {
 		return
 	}
 	snapshotBuffer.snapshots = append(snapshotBuffer.snapshots, bufferedSnapshot{snapshotMessage, receivedAt})
@@ -45,6 +48,7 @@ func (snapshotBuffer *SnapshotBuffer) AddSnapshot(snapshotMessage protocol.Snaps
 	}
 }
 
+// LatestSnapshot returns the newest held snapshot.
 func (snapshotBuffer *SnapshotBuffer) LatestSnapshot() (protocol.SnapshotMessage, bool) {
 	if len(snapshotBuffer.snapshots) == 0 {
 		return protocol.SnapshotMessage{}, false
@@ -54,52 +58,53 @@ func (snapshotBuffer *SnapshotBuffer) LatestSnapshot() (protocol.SnapshotMessage
 
 // InterpolateView returns the view at the render tick, clamped to the held snapshots.
 func (snapshotBuffer *SnapshotBuffer) InterpolateView(now time.Time) (InterpolatedView, bool) {
-	count := len(snapshotBuffer.snapshots)
-	if count == 0 {
+	bufferedSnapshotCount := len(snapshotBuffer.snapshots)
+	if bufferedSnapshotCount == 0 {
 		return InterpolatedView{}, false
 	}
-	newest := snapshotBuffer.snapshots[count-1]
-	elapsedSeconds := now.Sub(newest.receivedAt).Seconds()
-	renderTick := float64(newest.snapshotMessage.TickNumber) + elapsedSeconds*simulation.TickCountPerSecond - InterpolationDelayTickCount
+	newestBufferedSnapshot := snapshotBuffer.snapshots[bufferedSnapshotCount-1]
+	newestSnapshotMessage := newestBufferedSnapshot.snapshotMessage
+	elapsedSeconds := now.Sub(newestBufferedSnapshot.receivedAt).Seconds()
+	renderTick := float64(newestSnapshotMessage.TickNumber) + elapsedSeconds*simulation.TickCountPerSecond - InterpolationDelayTickCount
 
-	oldest := snapshotBuffer.snapshots[0].snapshotMessage
-	if renderTick <= float64(oldest.TickNumber) {
-		return viewFromSnapshots(oldest, oldest, 0), true
+	oldestSnapshotMessage := snapshotBuffer.snapshots[0].snapshotMessage
+	if renderTick <= float64(oldestSnapshotMessage.TickNumber) {
+		return viewFromSnapshots(oldestSnapshotMessage, oldestSnapshotMessage, 0), true
 	}
-	if renderTick >= float64(newest.snapshotMessage.TickNumber) {
-		return viewFromSnapshots(newest.snapshotMessage, newest.snapshotMessage, 0), true
+	if renderTick >= float64(newestSnapshotMessage.TickNumber) {
+		return viewFromSnapshots(newestSnapshotMessage, newestSnapshotMessage, 0), true
 	}
-	for index := count - 1; index > 0; index-- {
-		earlier := snapshotBuffer.snapshots[index-1].snapshotMessage
-		later := snapshotBuffer.snapshots[index].snapshotMessage
-		if renderTick >= float64(earlier.TickNumber) {
-			fraction := (renderTick - float64(earlier.TickNumber)) / float64(later.TickNumber-earlier.TickNumber)
-			return viewFromSnapshots(earlier, later, float32(fraction)), true
+	for index := bufferedSnapshotCount - 1; index > 0; index-- {
+		earlierSnapshotMessage := snapshotBuffer.snapshots[index-1].snapshotMessage
+		laterSnapshotMessage := snapshotBuffer.snapshots[index].snapshotMessage
+		if renderTick >= float64(earlierSnapshotMessage.TickNumber) {
+			fraction := (renderTick - float64(earlierSnapshotMessage.TickNumber)) / float64(laterSnapshotMessage.TickNumber-earlierSnapshotMessage.TickNumber)
+			return viewFromSnapshots(earlierSnapshotMessage, laterSnapshotMessage, float32(fraction)), true
 		}
 	}
-	return viewFromSnapshots(oldest, oldest, 0), true
+	return viewFromSnapshots(oldestSnapshotMessage, oldestSnapshotMessage, 0), true
 }
 
-func viewFromSnapshots(earlier protocol.SnapshotMessage, later protocol.SnapshotMessage, fraction float32) InterpolatedView {
+func viewFromSnapshots(earlierSnapshotMessage protocol.SnapshotMessage, laterSnapshotMessage protocol.SnapshotMessage, fraction float32) InterpolatedView {
 	var interpolatedView InterpolatedView
-	for slot := range simulation.PlayerSlotCount {
-		interpolatedView.PlayerPositions[slot] = lerpVector(earlier.Players[slot].Position, later.Players[slot].Position, fraction)
-		nearer := earlier
-		if fraction >= 0.5 {
-			nearer = later
-		}
-		interpolatedView.PlayerAimAngleRadians[slot] = nearer.Players[slot].AimAngleRadians
+	nearerSnapshotMessage := earlierSnapshotMessage
+	if fraction >= 0.5 {
+		nearerSnapshotMessage = laterSnapshotMessage
 	}
-	for _, laterArrow := range later.Arrows {
-		for _, earlierArrow := range earlier.Arrows {
-			if earlierArrow.ArrowID != laterArrow.ArrowID {
+	for slot := range simulation.PlayerSlotCount {
+		interpolatedView.PlayerPositions[slot] = lerpVector(earlierSnapshotMessage.Players[slot].Position, laterSnapshotMessage.Players[slot].Position, fraction)
+		interpolatedView.PlayerAimAngleRadians[slot] = nearerSnapshotMessage.Players[slot].AimAngleRadians
+	}
+	for _, laterSnapshotArrow := range laterSnapshotMessage.Arrows {
+		for _, earlierSnapshotArrow := range earlierSnapshotMessage.Arrows {
+			if earlierSnapshotArrow.ArrowID != laterSnapshotArrow.ArrowID {
 				continue
 			}
 			interpolatedView.Arrows = append(interpolatedView.Arrows, InterpolatedArrow{
-				ArrowID:   laterArrow.ArrowID,
-				OwnerSlot: laterArrow.OwnerSlot,
-				Position:  lerpVector(earlierArrow.Position, laterArrow.Position, fraction),
-				Velocity:  lerpVector(earlierArrow.Velocity, laterArrow.Velocity, fraction),
+				ArrowID:   laterSnapshotArrow.ArrowID,
+				OwnerSlot: laterSnapshotArrow.OwnerSlot,
+				Position:  lerpVector(earlierSnapshotArrow.Position, laterSnapshotArrow.Position, fraction),
+				Velocity:  lerpVector(earlierSnapshotArrow.Velocity, laterSnapshotArrow.Velocity, fraction),
 			})
 			break
 		}

@@ -6,13 +6,14 @@ import (
 
 // MovementPredictor predicts the local player's movement and reconciles it with server state.
 type MovementPredictor struct {
-	previousPredictedPosition simulation.Vector
-	predictedPosition         simulation.Vector
-	correctionOffset          simulation.Vector
-	lastCorrectionDistance    float32
-	pendingInputs             []simulation.PlayerInput
+	previousPredictedPosition   simulation.Vector
+	predictedPosition           simulation.Vector
+	correctionOffset            simulation.Vector
+	lastCorrectionDistanceUnits float32
+	pendingInputs               []simulation.PlayerInput
 }
 
+// NewMovementPredictor returns a predictor starting at the origin.
 func NewMovementPredictor() *MovementPredictor {
 	return &MovementPredictor{}
 }
@@ -49,7 +50,7 @@ func (movementPredictor *MovementPredictor) ReconcileWithServerState(serverPosit
 	}
 
 	positionShift := movementPredictor.predictedPosition.Subtract(newPredictedPosition)
-	movementPredictor.lastCorrectionDistance = positionShift.LengthUnits()
+	movementPredictor.lastCorrectionDistanceUnits = positionShift.LengthUnits()
 	movementPredictor.correctionOffset = movementPredictor.correctionOffset.Add(positionShift)
 	if movementPredictor.correctionOffset.LengthUnits() > SnapCorrectionDistanceUnits {
 		movementPredictor.correctionOffset = simulation.Vector{}
@@ -60,6 +61,7 @@ func (movementPredictor *MovementPredictor) ReconcileWithServerState(serverPosit
 	movementPredictor.predictedPosition = newPredictedPosition
 }
 
+// PredictedPosition is the predicted position at the latest input tick.
 func (movementPredictor *MovementPredictor) PredictedPosition() simulation.Vector {
 	return movementPredictor.predictedPosition
 }
@@ -73,9 +75,10 @@ func (movementPredictor *MovementPredictor) DisplayedPosition(tickFraction float
 
 // LastCorrectionDistanceUnits is the length of the correction made by the latest reconcile.
 func (movementPredictor *MovementPredictor) LastCorrectionDistanceUnits() float32 {
-	return movementPredictor.lastCorrectionDistance
+	return movementPredictor.lastCorrectionDistanceUnits
 }
 
+// PendingInputCount is how many unacknowledged inputs are held for replay.
 func (movementPredictor *MovementPredictor) PendingInputCount() int {
 	return len(movementPredictor.pendingInputs)
 }

@@ -2,10 +2,13 @@ package client
 
 import (
 	"context"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/coder/websocket"
 
 	"arrowio/internal/protocol"
 	"arrowio/internal/server"
@@ -46,28 +49,65 @@ func TestConnectToServerReceivesWelcome(t *testing.T) {
 	}
 	defer serverConnection.CloseServerConnection()
 
-	receivedWelcome := false
 	timeout := time.After(testTimeout)
-	serverConnection.SendPlayerInput(simulation.PlayerInput{SequenceNumber: 1, MovementFlags: simulation.MovementFlagRight})
-	for !receivedWelcome {
+	receivedWelcome := false
+	isInputApplied := false
+	for !receivedWelcome || !isInputApplied {
 		select {
 		case serverMessage, isOpen := <-serverConnection.ServerMessages():
 			if !isOpen {
-				t.Fatal("channel closed before welcome")
+				t.Fatal("channel closed early")
 			}
-			if welcomeMessage, isWelcome := serverMessage.(protocol.WelcomeMessage); isWelcome {
-				if welcomeMessage.PlayerSlot != 0 {
-					t.Fatalf("slot = %d", welcomeMessage.PlayerSlot)
+			switch typedMessage := serverMessage.(type) {
+			case protocol.WelcomeMessage:
+				if typedMessage.PlayerSlot != 0 {
+					t.Fatalf("slot = %d", typedMessage.PlayerSlot)
 				}
 				receivedWelcome = true
+				serverConnection.SendPlayerInput(simulation.PlayerInput{SequenceNumber: 1, MovementFlags: simulation.MovementFlagRight})
+			case protocol.SnapshotMessage:
+				if receivedWelcome && typedMessage.Players[0].LastAppliedInputSequenceNumber >= 1 {
+					isInputApplied = true
+				}
 			}
 		case <-timeout:
-			t.Fatal("timed out waiting for welcome")
+			t.Fatalf("timed out: welcome=%v inputApplied=%v", receivedWelcome, isInputApplied)
 		}
 	}
 
 	serverConnection.CloseServerConnection()
 	serverConnection.CloseServerConnection()
 	for range serverConnection.ServerMessages() {
+	}
+}
+
+func TestServerMessagesClosesWhenServerCloses(t *testing.T) {
+	httpServer := httptest.NewServer(http.HandlerFunc(func(responseWriter http.ResponseWriter, request *http.Request) {
+		webSocketConnection, err := websocket.Accept(responseWriter, request, nil)
+		if err != nil {
+			return
+		}
+		webSocketConnection.Close(websocket.StatusNormalClosure, "bye")
+	}))
+	defer httpServer.Close()
+
+	connectContext, cancelConnect := context.WithTimeout(context.Background(), testTimeout)
+	defer cancelConnect()
+	serverConnection, err := ConnectToServer(connectContext, "ws"+strings.TrimPrefix(httpServer.URL, "http"))
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	defer serverConnection.CloseServerConnection()
+
+	timeout := time.After(testTimeout)
+	for {
+		select {
+		case _, isOpen := <-serverConnection.ServerMessages():
+			if !isOpen {
+				return
+			}
+		case <-timeout:
+			t.Fatal("ServerMessages not closed after server closed")
+		}
 	}
 }

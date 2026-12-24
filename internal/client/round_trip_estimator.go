@@ -19,10 +19,12 @@ type RoundTripEstimator struct {
 	hasSample                     bool
 }
 
+// NewRoundTripEstimator returns an estimator with no samples.
 func NewRoundTripEstimator() *RoundTripEstimator {
 	return &RoundTripEstimator{}
 }
 
+// RecordInputSent remembers when an input was sent, keeping at most 90 entries.
 func (roundTripEstimator *RoundTripEstimator) RecordInputSent(sequenceNumber uint32, sentAt time.Time) {
 	roundTripEstimator.sentInputRecords = append(roundTripEstimator.sentInputRecords, sentInputRecord{sequenceNumber, sentAt})
 	if overflowCount := len(roundTripEstimator.sentInputRecords) - maximumSentInputRecordCount; overflowCount > 0 {
@@ -30,10 +32,11 @@ func (roundTripEstimator *RoundTripEstimator) RecordInputSent(sequenceNumber uin
 	}
 }
 
+// RecordInputAcknowledged samples the round trip of the acknowledged input and smooths it.
 func (roundTripEstimator *RoundTripEstimator) RecordInputAcknowledged(lastAppliedInputSequenceNumber uint32, acknowledgedAt time.Time) {
 	acknowledgedIndex := -1
-	for index, record := range roundTripEstimator.sentInputRecords {
-		if record.sequenceNumber == lastAppliedInputSequenceNumber {
+	for index, sentRecord := range roundTripEstimator.sentInputRecords {
+		if sentRecord.sequenceNumber == lastAppliedInputSequenceNumber {
 			acknowledgedIndex = index
 			break
 		}
@@ -51,6 +54,7 @@ func (roundTripEstimator *RoundTripEstimator) RecordInputAcknowledged(lastApplie
 	roundTripEstimator.smoothedRoundTripMilliseconds = previousRoundTripWeight*roundTripEstimator.smoothedRoundTripMilliseconds + (1-previousRoundTripWeight)*sampleMilliseconds
 }
 
+// RoundTripMilliseconds is the smoothed round trip; hasSample is false before the first acknowledgement.
 func (roundTripEstimator *RoundTripEstimator) RoundTripMilliseconds() (roundTripMilliseconds float64, hasSample bool) {
 	return roundTripEstimator.smoothedRoundTripMilliseconds, roundTripEstimator.hasSample
 }

@@ -119,3 +119,18 @@ func TestPendingInputsAreCapped(t *testing.T) {
 		t.Fatalf("pending = %d, want %d", movementPredictor.PendingInputCount(), MaximumPendingInputCount)
 	}
 }
+
+func TestDisplayedPositionIsSpawnWhenCountdownStartsAfterMoving(t *testing.T) {
+	movementPredictor := newSnappedPredictor(simulation.Vector{X: 900, Y: 300})
+	for sequenceNumber := uint32(1); sequenceNumber <= 10; sequenceNumber++ {
+		movementPredictor.ApplyLocalInput(rightInput(sequenceNumber), simulation.PhaseRound)
+	}
+	spawnPosition := simulation.SpawnPositions[0]
+	movementPredictor.ReconcileWithServerState(spawnPosition, 4, simulation.PhaseCountdown)
+	movementPredictor.ApplyLocalInput(rightInput(11), simulation.PhaseCountdown)
+	for _, tickFraction := range []float32{0, 0.5, 1} {
+		if got := movementPredictor.DisplayedPosition(tickFraction); got != spawnPosition {
+			t.Fatalf("displayed(%v) = %+v, want spawn %+v", tickFraction, got, spawnPosition)
+		}
+	}
+}

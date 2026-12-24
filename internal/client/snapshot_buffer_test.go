@@ -39,13 +39,13 @@ func TestInterpolateViewClampsWithoutExtrapolating(t *testing.T) {
 	receivedAt := time.Unix(1000, 0)
 	snapshotBuffer.AddSnapshot(snapshotAt(10, 0), receivedAt)
 	snapshotBuffer.AddSnapshot(snapshotAt(11, 30), receivedAt)
-	late, _ := snapshotBuffer.InterpolateView(receivedAt.Add(10 * time.Second))
-	if late.PlayerPositions[1].X != 30 {
-		t.Fatalf("late X = %v, want 30", late.PlayerPositions[1].X)
+	lateInterpolatedView, _ := snapshotBuffer.InterpolateView(receivedAt.Add(10 * time.Second))
+	if lateInterpolatedView.PlayerPositions[1].X != 30 {
+		t.Fatalf("late X = %v, want 30", lateInterpolatedView.PlayerPositions[1].X)
 	}
-	early, _ := snapshotBuffer.InterpolateView(receivedAt)
-	if early.PlayerPositions[1].X != 0 {
-		t.Fatalf("early X = %v, want 0", early.PlayerPositions[1].X)
+	earlyInterpolatedView, _ := snapshotBuffer.InterpolateView(receivedAt)
+	if earlyInterpolatedView.PlayerPositions[1].X != 0 {
+		t.Fatalf("early X = %v, want 0", earlyInterpolatedView.PlayerPositions[1].X)
 	}
 }
 
@@ -83,13 +83,13 @@ func TestAddSnapshotKeepsThirty(t *testing.T) {
 func TestInterpolateViewDropsArrowMissingFromOneSnapshot(t *testing.T) {
 	snapshotBuffer := NewSnapshotBuffer()
 	receivedAt := time.Unix(1000, 0)
-	both := protocol.SnapshotArrow{ArrowID: 1, OwnerSlot: 0, Position: simulation.Vector{X: 0, Y: 10}}
-	bothLater := both
-	bothLater.Position.X = 24
-	onlyEarly := protocol.SnapshotArrow{ArrowID: 2}
-	onlyLate := protocol.SnapshotArrow{ArrowID: 3}
-	snapshotBuffer.AddSnapshot(snapshotAt(10, 0, both, onlyEarly), receivedAt)
-	snapshotBuffer.AddSnapshot(snapshotAt(11, 0, bothLater, onlyLate), receivedAt)
+	bothSnapshotArrow := protocol.SnapshotArrow{ArrowID: 1, OwnerSlot: 0, Position: simulation.Vector{X: 0, Y: 10}}
+	bothLaterSnapshotArrow := bothSnapshotArrow
+	bothLaterSnapshotArrow.Position.X = 24
+	onlyEarlySnapshotArrow := protocol.SnapshotArrow{ArrowID: 2}
+	onlyLateSnapshotArrow := protocol.SnapshotArrow{ArrowID: 3}
+	snapshotBuffer.AddSnapshot(snapshotAt(10, 0, bothSnapshotArrow, onlyEarlySnapshotArrow), receivedAt)
+	snapshotBuffer.AddSnapshot(snapshotAt(11, 0, bothLaterSnapshotArrow, onlyLateSnapshotArrow), receivedAt)
 	now := receivedAt.Add(250 * time.Millisecond / 3)
 	interpolatedView, _ := snapshotBuffer.InterpolateView(now)
 	if len(interpolatedView.Arrows) != 1 || interpolatedView.Arrows[0].ArrowID != 1 {

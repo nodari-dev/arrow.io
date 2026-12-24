@@ -15,6 +15,7 @@ const (
 	serverMessageBufferCount = 64
 	playerInputBufferCount   = 8
 	writeTimeoutSeconds      = 5
+	closeTimeoutSeconds      = 1
 )
 
 // WebSocketURLFromPageLocation builds the game server URL from the page's protocol and host.
@@ -71,10 +72,25 @@ func (serverConnection *ServerConnection) SendPlayerInput(playerInput simulation
 // CloseServerConnection closes the socket and stops both goroutines. It is safe to call twice.
 func (serverConnection *ServerConnection) CloseServerConnection() {
 	serverConnection.closeOnce.Do(func() {
+		serverConnection.closeWebSocket()
 		serverConnection.cancelConnection()
-		serverConnection.webSocketConnection.CloseNow()
 		serverConnection.goroutinesDone.Wait()
 	})
+}
+
+// closeWebSocket sends a normal close frame, falling back to dropping the socket after a short timeout.
+func (serverConnection *ServerConnection) closeWebSocket() {
+	closeDone := make(chan struct{})
+	go func() {
+		defer close(closeDone)
+		serverConnection.webSocketConnection.Close(websocket.StatusNormalClosure, "")
+	}()
+	select {
+	case <-closeDone:
+	case <-time.After(closeTimeoutSeconds * time.Second):
+		serverConnection.webSocketConnection.CloseNow()
+		<-closeDone
+	}
 }
 
 func (serverConnection *ServerConnection) readServerMessages(connectionContext context.Context) {
@@ -109,6 +125,7 @@ func (serverConnection *ServerConnection) writePlayerInputs(connectionContext co
 			err := serverConnection.webSocketConnection.Write(writeContext, websocket.MessageBinary, protocol.EncodeInputMessage(playerInput))
 			cancelWriteContext()
 			if err != nil {
+				serverConnection.cancelConnection()
 				return
 			}
 		}
