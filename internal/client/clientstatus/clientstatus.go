@@ -16,7 +16,7 @@ type ConnectionState struct {
 }
 
 // StatusFromState maps client state to the value published as arrowioStatus.
-func StatusFromState(connectionState ConnectionState, latestSnapshot protocol.SnapshotMessage, hasSnapshot bool) string {
+func StatusFromState(connectionState ConnectionState, latestSnapshotMessage protocol.SnapshotMessage, hasSnapshot bool) string {
 	switch {
 	case connectionState.IsFull:
 		return "full"
@@ -25,7 +25,7 @@ func StatusFromState(connectionState ConnectionState, latestSnapshot protocol.Sn
 	case !connectionState.HasWelcome || !hasSnapshot:
 		return "connecting"
 	}
-	return PhaseName(latestSnapshot.Phase)
+	return PhaseName(latestSnapshotMessage.Phase)
 }
 
 // PhaseName is the status string of a phase.
@@ -46,7 +46,7 @@ func PhaseName(phase simulation.Phase) string {
 }
 
 // CenterText is the large message in the middle of the screen, or "" when none applies.
-func CenterText(connectionState ConnectionState, playerSlot uint8, latestSnapshot protocol.SnapshotMessage, hasSnapshot bool) string {
+func CenterText(connectionState ConnectionState, playerSlot uint8, latestSnapshotMessage protocol.SnapshotMessage, hasSnapshot bool) string {
 	switch {
 	case connectionState.IsFull:
 		return "Arena is full"
@@ -55,15 +55,15 @@ func CenterText(connectionState ConnectionState, playerSlot uint8, latestSnapsho
 	case !hasSnapshot:
 		return ""
 	}
-	switch latestSnapshot.Phase {
+	switch latestSnapshotMessage.Phase {
 	case simulation.PhaseWaiting:
 		return "Waiting for opponent"
 	case simulation.PhaseCountdown:
-		return countdownText(latestSnapshot.PhaseRemainingMilliseconds)
+		return countdownText(latestSnapshotMessage.PhaseRemainingMilliseconds)
 	case simulation.PhaseRoundOver:
-		return roundOverText(playerSlot, latestSnapshot)
+		return roundOverText(playerSlot, latestSnapshotMessage)
 	case simulation.PhaseMatchOver:
-		return matchOverText(playerSlot, latestSnapshot)
+		return matchOverText(playerSlot, latestSnapshotMessage)
 	}
 	return ""
 }
@@ -73,9 +73,9 @@ func countdownText(remainingMilliseconds uint16) string {
 	return string(rune('0' + min(remainingSeconds, 9)))
 }
 
-func roundOverText(playerSlot uint8, snapshot protocol.SnapshotMessage) string {
-	ownIsAlive := snapshot.Players[playerSlot].HealthPointCount > 0
-	opponentIsAlive := snapshot.Players[1-playerSlot].HealthPointCount > 0
+func roundOverText(playerSlot uint8, snapshotMessage protocol.SnapshotMessage) string {
+	ownIsAlive := snapshotMessage.Players[playerSlot].HealthPointCount > 0
+	opponentIsAlive := snapshotMessage.Players[1-playerSlot].HealthPointCount > 0
 	switch {
 	case ownIsAlive && !opponentIsAlive:
 		return "You win the round"
@@ -85,8 +85,8 @@ func roundOverText(playerSlot uint8, snapshot protocol.SnapshotMessage) string {
 	return "Draw"
 }
 
-func matchOverText(playerSlot uint8, snapshot protocol.SnapshotMessage) string {
-	if snapshot.Players[playerSlot].RoundWinCount == simulation.RoundWinCountToWinMatch {
+func matchOverText(playerSlot uint8, snapshotMessage protocol.SnapshotMessage) string {
+	if snapshotMessage.Players[playerSlot].RoundWinCount == simulation.RoundWinCountToWinMatch {
 		return "You win the match"
 	}
 	return "Opponent wins the match"

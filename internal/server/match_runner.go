@@ -150,12 +150,12 @@ func takePlayerInputs(slotPlayerInputState *playerInputState) []simulation.Playe
 }
 
 // RunTicks steps the match at the simulation tick rate until the context is done.
-func (matchRunner *MatchRunner) RunTicks(ctx context.Context) {
+func (matchRunner *MatchRunner) RunTicks(tickContext context.Context) {
 	ticker := time.NewTicker(time.Second / simulation.TickCountPerSecond)
 	defer ticker.Stop()
 	for {
 		select {
-		case <-ctx.Done():
+		case <-tickContext.Done():
 			return
 		case <-ticker.C:
 			matchRunner.StepTick()

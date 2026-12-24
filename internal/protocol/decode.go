@@ -87,11 +87,11 @@ func decodeWelcomeMessage(welcomeMessage *protocolpb.WelcomeMessage) (ServerMess
 }
 
 func decodeRejectedMessage(rejectedMessage *protocolpb.RejectedMessage) (ServerMessage, error) {
-	reason := rejectedMessage.GetReason()
-	if _, isKnown := protocolpb.RejectedReason_name[int32(reason)]; !isKnown {
+	rejectedReason := rejectedMessage.GetReason()
+	if _, isKnown := protocolpb.RejectedReason_name[int32(rejectedReason)]; !isKnown {
 		return nil, ErrValueOutOfRange
 	}
-	return RejectedMessage{Reason: uint8(reason)}, nil
+	return RejectedMessage{Reason: uint8(rejectedReason)}, nil
 }
 
 func decodeSnapshotMessage(snapshotMessage *protocolpb.SnapshotMessage) (ServerMessage, error) {
@@ -104,7 +104,7 @@ func decodeSnapshotMessage(snapshotMessage *protocolpb.SnapshotMessage) (ServerM
 	if snapshotMessage.GetPhaseRemainingMilliseconds() > maximumPhaseRemainingMilliseconds {
 		return nil, ErrValueOutOfRange
 	}
-	decodedSnapshot := SnapshotMessage{
+	decodedSnapshotMessage := SnapshotMessage{
 		TickNumber:                 snapshotMessage.GetTickNumber(),
 		Phase:                      simulation.Phase(snapshotMessage.GetPhase()),
 		PhaseRemainingMilliseconds: uint16(snapshotMessage.GetPhaseRemainingMilliseconds()),
@@ -118,7 +118,7 @@ func decodeSnapshotMessage(snapshotMessage *protocolpb.SnapshotMessage) (ServerM
 		if err != nil {
 			return nil, err
 		}
-		decodedSnapshot.Players[slot] = SnapshotPlayer{
+		decodedSnapshotMessage.Players[slot] = SnapshotPlayer{
 			IsPresent:                      protobufPlayer.GetIsPresent(),
 			Position:                       newSimulationVector(protobufPlayer.GetPosition()),
 			AimAngleRadians:                protobufPlayer.GetAimAngleRadians(),
@@ -128,19 +128,19 @@ func decodeSnapshotMessage(snapshotMessage *protocolpb.SnapshotMessage) (ServerM
 		}
 	}
 	if arrowCount := len(snapshotMessage.GetArrows()); arrowCount > 0 {
-		decodedSnapshot.Arrows = make([]SnapshotArrow, 0, arrowCount)
+		decodedSnapshotMessage.Arrows = make([]SnapshotArrow, 0, arrowCount)
 	}
 	for _, protobufArrow := range snapshotMessage.GetArrows() {
 		ownerSlot, err := decodePlayerSlot(protobufArrow.GetOwnerSlot())
 		if err != nil {
 			return nil, err
 		}
-		decodedSnapshot.Arrows = append(decodedSnapshot.Arrows, SnapshotArrow{
+		decodedSnapshotMessage.Arrows = append(decodedSnapshotMessage.Arrows, SnapshotArrow{
 			ArrowID:   protobufArrow.GetArrowId(),
 			OwnerSlot: ownerSlot,
 			Position:  newSimulationVector(protobufArrow.GetPosition()),
 			Velocity:  newSimulationVector(protobufArrow.GetVelocity()),
 		})
 	}
-	return decodedSnapshot, nil
+	return decodedSnapshotMessage, nil
 }

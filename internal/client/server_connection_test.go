@@ -49,7 +49,7 @@ func TestConnectToServerReceivesWelcome(t *testing.T) {
 	}
 	defer serverConnection.CloseServerConnection()
 
-	timeout := time.After(testTimeout)
+	testTimeoutChannel := time.After(testTimeout)
 	receivedWelcome := false
 	isInputApplied := false
 	for !receivedWelcome || !isInputApplied {
@@ -70,7 +70,7 @@ func TestConnectToServerReceivesWelcome(t *testing.T) {
 					isInputApplied = true
 				}
 			}
-		case <-timeout:
+		case <-testTimeoutChannel:
 			t.Fatalf("timed out: welcome=%v inputApplied=%v", receivedWelcome, isInputApplied)
 		}
 	}
@@ -99,14 +99,14 @@ func TestServerMessagesClosesWhenServerCloses(t *testing.T) {
 	}
 	defer serverConnection.CloseServerConnection()
 
-	timeout := time.After(testTimeout)
+	testTimeoutChannel := time.After(testTimeout)
 	for {
 		select {
 		case _, isOpen := <-serverConnection.ServerMessages():
 			if !isOpen {
 				return
 			}
-		case <-timeout:
+		case <-testTimeoutChannel:
 			t.Fatal("ServerMessages not closed after server closed")
 		}
 	}

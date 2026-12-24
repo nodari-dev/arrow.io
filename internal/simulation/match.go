@@ -88,10 +88,10 @@ func RemovePlayer(matchState MatchState, playerSlot uint8) MatchState {
 // startCountdown puts both players at spawn with full health and no arrows.
 func startCountdown(matchState MatchState) MatchState {
 	for slot := range matchState.Players {
-		player := &matchState.Players[slot]
-		player.Position = SpawnPositions[slot]
-		player.HealthPointCount = MaximumHealthPointCount
-		player.FireCooldownRemainingTickCount = 0
+		playerState := &matchState.Players[slot]
+		playerState.Position = SpawnPositions[slot]
+		playerState.HealthPointCount = MaximumHealthPointCount
+		playerState.FireCooldownRemainingTickCount = 0
 	}
 	matchState.Phase = PhaseCountdown
 	matchState.PhaseRemainingTickCount = TickCountFromMilliseconds(CountdownDurationMilliseconds)

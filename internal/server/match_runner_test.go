@@ -214,10 +214,10 @@ func TestQueuePlayerInputDropsOldestBeyondFour(t *testing.T) {
 		matchRunner.QueuePlayerInput(0, newRightMovementPlayerInput(sequenceNumber))
 	}
 	// Queue holds 2..5: tick 1 applies 2,3 (backed up), tick 2 applies 4, tick 3 applies 5.
-	for tickIndex, expectedAck := range []uint32{3, 4, 5} {
+	for tickIndex, expectedLastAppliedInputSequenceNumber := range []uint32{3, 4, 5} {
 		snapshotMessage := stepTickAndReadSnapshot(t, matchRunner, outgoingMessages)
-		if lastAppliedInputSequenceNumber := snapshotMessage.Players[0].LastAppliedInputSequenceNumber; lastAppliedInputSequenceNumber != expectedAck {
-			t.Fatalf("tick %d ack %d, want %d", tickIndex+1, lastAppliedInputSequenceNumber, expectedAck)
+		if lastAppliedInputSequenceNumber := snapshotMessage.Players[0].LastAppliedInputSequenceNumber; lastAppliedInputSequenceNumber != expectedLastAppliedInputSequenceNumber {
+			t.Fatalf("tick %d ack %d, want %d", tickIndex+1, lastAppliedInputSequenceNumber, expectedLastAppliedInputSequenceNumber)
 		}
 	}
 }

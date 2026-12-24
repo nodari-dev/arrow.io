@@ -9,17 +9,17 @@ import (
 	"arrowio/internal/simulation"
 )
 
-func snapshotAt(tickNumber uint32, positionX float32, arrows ...protocol.SnapshotArrow) protocol.SnapshotMessage {
+func newSnapshotMessageAtTick(tickNumber uint32, positionXUnits float32, arrows ...protocol.SnapshotArrow) protocol.SnapshotMessage {
 	snapshotMessage := protocol.SnapshotMessage{TickNumber: tickNumber, Phase: simulation.PhaseRound, Arrows: arrows}
-	snapshotMessage.Players[1] = protocol.SnapshotPlayer{IsPresent: true, Position: simulation.Vector{X: positionX, Y: 50}, AimAngleRadians: float32(tickNumber)}
+	snapshotMessage.Players[1] = protocol.SnapshotPlayer{IsPresent: true, Position: simulation.Vector{X: positionXUnits, Y: 50}, AimAngleRadians: float32(tickNumber)}
 	return snapshotMessage
 }
 
 func TestInterpolateViewLerpsBetweenSnapshots(t *testing.T) {
 	snapshotBuffer := NewSnapshotBuffer()
 	receivedAt := time.Unix(1000, 0)
-	snapshotBuffer.AddSnapshot(snapshotAt(10, 0), receivedAt.Add(-33*time.Millisecond))
-	snapshotBuffer.AddSnapshot(snapshotAt(11, 30), receivedAt)
+	snapshotBuffer.AddSnapshot(newSnapshotMessageAtTick(10, 0), receivedAt.Add(-33*time.Millisecond))
+	snapshotBuffer.AddSnapshot(newSnapshotMessageAtTick(11, 30), receivedAt)
 	// render tick = 11 + elapsed*30 - 3 = 10.5 -> elapsed = 2.5/30 s
 	now := receivedAt.Add(250 * time.Millisecond / 3)
 	interpolatedView, hasView := snapshotBuffer.InterpolateView(now)
@@ -37,8 +37,8 @@ func TestInterpolateViewLerpsBetweenSnapshots(t *testing.T) {
 func TestInterpolateViewClampsWithoutExtrapolating(t *testing.T) {
 	snapshotBuffer := NewSnapshotBuffer()
 	receivedAt := time.Unix(1000, 0)
-	snapshotBuffer.AddSnapshot(snapshotAt(10, 0), receivedAt)
-	snapshotBuffer.AddSnapshot(snapshotAt(11, 30), receivedAt)
+	snapshotBuffer.AddSnapshot(newSnapshotMessageAtTick(10, 0), receivedAt)
+	snapshotBuffer.AddSnapshot(newSnapshotMessageAtTick(11, 30), receivedAt)
 	lateInterpolatedView, _ := snapshotBuffer.InterpolateView(receivedAt.Add(10 * time.Second))
 	if lateInterpolatedView.PlayerPositions[1].X != 30 {
 		t.Fatalf("late X = %v, want 30", lateInterpolatedView.PlayerPositions[1].X)
@@ -58,12 +58,12 @@ func TestInterpolateViewWithoutSnapshots(t *testing.T) {
 func TestAddSnapshotIgnoresOldTicks(t *testing.T) {
 	snapshotBuffer := NewSnapshotBuffer()
 	receivedAt := time.Unix(1000, 0)
-	snapshotBuffer.AddSnapshot(snapshotAt(10, 0), receivedAt)
-	snapshotBuffer.AddSnapshot(snapshotAt(10, 5), receivedAt)
-	snapshotBuffer.AddSnapshot(snapshotAt(9, 5), receivedAt)
-	latestSnapshot, _ := snapshotBuffer.LatestSnapshot()
-	if latestSnapshot.TickNumber != 10 || latestSnapshot.Players[1].Position.X != 0 {
-		t.Fatalf("latest = %+v", latestSnapshot)
+	snapshotBuffer.AddSnapshot(newSnapshotMessageAtTick(10, 0), receivedAt)
+	snapshotBuffer.AddSnapshot(newSnapshotMessageAtTick(10, 5), receivedAt)
+	snapshotBuffer.AddSnapshot(newSnapshotMessageAtTick(9, 5), receivedAt)
+	latestSnapshotMessage, _ := snapshotBuffer.LatestSnapshot()
+	if latestSnapshotMessage.TickNumber != 10 || latestSnapshotMessage.Players[1].Position.X != 0 {
+		t.Fatalf("latest = %+v", latestSnapshotMessage)
 	}
 	if len(snapshotBuffer.snapshots) != 1 {
 		t.Fatalf("held %d snapshots, want 1", len(snapshotBuffer.snapshots))
@@ -73,7 +73,7 @@ func TestAddSnapshotIgnoresOldTicks(t *testing.T) {
 func TestAddSnapshotKeepsThirty(t *testing.T) {
 	snapshotBuffer := NewSnapshotBuffer()
 	for tickNumber := uint32(1); tickNumber <= 50; tickNumber++ {
-		snapshotBuffer.AddSnapshot(snapshotAt(tickNumber, 0), time.Unix(1000, 0))
+		snapshotBuffer.AddSnapshot(newSnapshotMessageAtTick(tickNumber, 0), time.Unix(1000, 0))
 	}
 	if len(snapshotBuffer.snapshots) != MaximumBufferedSnapshotCount {
 		t.Fatalf("held %d", len(snapshotBuffer.snapshots))
@@ -88,8 +88,8 @@ func TestInterpolateViewDropsArrowMissingFromOneSnapshot(t *testing.T) {
 	bothLaterSnapshotArrow.Position.X = 24
 	onlyEarlySnapshotArrow := protocol.SnapshotArrow{ArrowID: 2}
 	onlyLateSnapshotArrow := protocol.SnapshotArrow{ArrowID: 3}
-	snapshotBuffer.AddSnapshot(snapshotAt(10, 0, bothSnapshotArrow, onlyEarlySnapshotArrow), receivedAt)
-	snapshotBuffer.AddSnapshot(snapshotAt(11, 0, bothLaterSnapshotArrow, onlyLateSnapshotArrow), receivedAt)
+	snapshotBuffer.AddSnapshot(newSnapshotMessageAtTick(10, 0, bothSnapshotArrow, onlyEarlySnapshotArrow), receivedAt)
+	snapshotBuffer.AddSnapshot(newSnapshotMessageAtTick(11, 0, bothLaterSnapshotArrow, onlyLateSnapshotArrow), receivedAt)
 	now := receivedAt.Add(250 * time.Millisecond / 3)
 	interpolatedView, _ := snapshotBuffer.InterpolateView(now)
 	if len(interpolatedView.Arrows) != 1 || interpolatedView.Arrows[0].ArrowID != 1 {
@@ -103,9 +103,9 @@ func TestInterpolateViewDropsArrowMissingFromOneSnapshot(t *testing.T) {
 func TestInterpolateViewUsesEarlierSnapshotHealth(t *testing.T) {
 	snapshotBuffer := NewSnapshotBuffer()
 	receivedAt := time.Unix(1000, 0)
-	earlierSnapshotMessage := snapshotAt(10, 0)
+	earlierSnapshotMessage := newSnapshotMessageAtTick(10, 0)
 	earlierSnapshotMessage.Players[1].HealthPointCount = 100
-	laterSnapshotMessage := snapshotAt(11, 30)
+	laterSnapshotMessage := newSnapshotMessageAtTick(11, 30)
 	laterSnapshotMessage.Players[1].HealthPointCount = 80
 	snapshotBuffer.AddSnapshot(earlierSnapshotMessage, receivedAt.Add(-33*time.Millisecond))
 	snapshotBuffer.AddSnapshot(laterSnapshotMessage, receivedAt)

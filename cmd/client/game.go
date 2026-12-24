@@ -97,9 +97,9 @@ func (game *game) sendLocalInput(now time.Time) {
 		isAnyKeyHeld(ebiten.KeyA, ebiten.KeyArrowLeft),
 		isAnyKeyHeld(ebiten.KeyD, ebiten.KeyArrowRight),
 	)
-	cursorX, cursorY := ebiten.CursorPosition()
+	cursorXUnits, cursorYUnits := ebiten.CursorPosition()
 	predictedPosition := game.movementPredictor.PredictedPosition()
-	game.aimAngleRadians = float32(math.Atan2(float64(float32(cursorY)-predictedPosition.Y), float64(float32(cursorX)-predictedPosition.X)))
+	game.aimAngleRadians = float32(math.Atan2(float64(float32(cursorYUnits)-predictedPosition.Y), float64(float32(cursorXUnits)-predictedPosition.X)))
 
 	playerInput := game.inputSequencer.NextPlayerInput(movementFlags, game.aimAngleRadians, ebiten.IsMouseButtonPressed(ebiten.MouseButtonLeft))
 	game.serverConnection.SendPlayerInput(playerInput)
@@ -108,13 +108,13 @@ func (game *game) sendLocalInput(now time.Time) {
 }
 
 func (game *game) latestPhase() simulation.Phase {
-	latestSnapshot, _ := game.snapshotBuffer.LatestSnapshot()
-	return latestSnapshot.Phase
+	latestSnapshotMessage, _ := game.snapshotBuffer.LatestSnapshot()
+	return latestSnapshotMessage.Phase
 }
 
 func (game *game) publishStatus() {
-	latestSnapshot, hasSnapshot := game.snapshotBuffer.LatestSnapshot()
-	status := clientstatus.StatusFromState(game.connectionState, latestSnapshot, hasSnapshot)
+	latestSnapshotMessage, hasSnapshot := game.snapshotBuffer.LatestSnapshot()
+	status := clientstatus.StatusFromState(game.connectionState, latestSnapshotMessage, hasSnapshot)
 	if status == game.publishedStatus {
 		return
 	}

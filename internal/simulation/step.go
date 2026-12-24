@@ -17,9 +17,9 @@ func StepMatch(matchState MatchState, playerInputsBySlot [PlayerSlotCount][]Play
 	}
 
 	for slot := range matchState.Players {
-		player := &matchState.Players[slot]
-		if player.FireCooldownRemainingTickCount > 0 {
-			player.FireCooldownRemainingTickCount--
+		playerState := &matchState.Players[slot]
+		if playerState.FireCooldownRemainingTickCount > 0 {
+			playerState.FireCooldownRemainingTickCount--
 		}
 	}
 
@@ -59,15 +59,15 @@ func advancePhaseTimer(matchState MatchState) MatchState {
 
 // applyPlayerInputs applies every queued input of one player in order.
 func applyPlayerInputs(matchState MatchState, playerSlot uint8, playerInputs []PlayerInput) MatchState {
-	player := &matchState.Players[playerSlot]
+	playerState := &matchState.Players[playerSlot]
 	for _, playerInput := range playerInputs {
-		player.Position = MovePlayer(player.Position, playerInput.MovementFlags)
-		player.AimAngleRadians = playerInput.AimAngleRadians
-		if matchState.Phase == PhaseRound && playerInput.IsFireHeld && player.FireCooldownRemainingTickCount == 0 {
+		playerState.Position = MovePlayer(playerState.Position, playerInput.MovementFlags)
+		playerState.AimAngleRadians = playerInput.AimAngleRadians
+		if matchState.Phase == PhaseRound && playerInput.IsFireHeld && playerState.FireCooldownRemainingTickCount == 0 {
 			matchState.Arrows = append(matchState.Arrows,
-				NewArrow(matchState.NextArrowID, playerSlot, player.Position, player.AimAngleRadians))
+				NewArrow(matchState.NextArrowID, playerSlot, playerState.Position, playerState.AimAngleRadians))
 			matchState.NextArrowID++
-			player.FireCooldownRemainingTickCount = TickCountFromMilliseconds(ArrowCooldownMilliseconds)
+			playerState.FireCooldownRemainingTickCount = TickCountFromMilliseconds(ArrowCooldownMilliseconds)
 		}
 	}
 	return matchState
@@ -77,23 +77,23 @@ func applyPlayerInputs(matchState MatchState, playerSlot uint8, playerInputs []P
 func advanceRound(matchState MatchState) MatchState {
 	var playerPositions [PlayerSlotCount]Vector
 	var isPlayerPresentBySlot [PlayerSlotCount]bool
-	for slot, player := range matchState.Players {
-		playerPositions[slot] = player.Position
-		isPlayerPresentBySlot[slot] = player.IsPresent
+	for slot, playerState := range matchState.Players {
+		playerPositions[slot] = playerState.Position
+		isPlayerPresentBySlot[slot] = playerState.IsPresent
 	}
-	flightResult := AdvanceArrows(matchState.Arrows, playerPositions, isPlayerPresentBySlot)
-	matchState.Arrows = flightResult.RemainingArrows
+	advanceArrowsResult := AdvanceArrows(matchState.Arrows, playerPositions, isPlayerPresentBySlot)
+	matchState.Arrows = advanceArrowsResult.RemainingArrows
 
 	var isDefeatedBySlot [PlayerSlotCount]bool
 	for slot := range matchState.Players {
-		player := &matchState.Players[slot]
-		damageHealthPointCount := flightResult.HitCountBySlot[slot] * ArrowDamageHealthPointCount
-		if damageHealthPointCount >= int(player.HealthPointCount) {
-			player.HealthPointCount = 0
+		playerState := &matchState.Players[slot]
+		damageHealthPointCount := advanceArrowsResult.HitCountBySlot[slot] * ArrowDamageHealthPointCount
+		if damageHealthPointCount >= int(playerState.HealthPointCount) {
+			playerState.HealthPointCount = 0
 		} else {
-			player.HealthPointCount -= uint8(damageHealthPointCount)
+			playerState.HealthPointCount -= uint8(damageHealthPointCount)
 		}
-		isDefeatedBySlot[slot] = player.HealthPointCount == 0
+		isDefeatedBySlot[slot] = playerState.HealthPointCount == 0
 	}
 
 	switch {

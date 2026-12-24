@@ -95,16 +95,16 @@ func listenForPageErrors(t *testing.T, tabContext context.Context, pageErrors ch
 		switch typedEvent := event.(type) {
 		case *runtime.EventExceptionThrown:
 			text = "exception: " + typedEvent.ExceptionDetails.Text
-			if exception := typedEvent.ExceptionDetails.Exception; exception != nil {
-				text += " " + exception.Description
+			if exceptionRemoteObject := typedEvent.ExceptionDetails.Exception; exceptionRemoteObject != nil {
+				text += " " + exceptionRemoteObject.Description
 			}
 		case *runtime.EventConsoleAPICalled:
 			if typedEvent.Type != runtime.ConsoleAPICalledTypeError {
 				return
 			}
 			text = "console.error"
-			for _, argument := range typedEvent.Args {
-				text += " " + argument.Description
+			for _, argumentRemoteObject := range typedEvent.Args {
+				text += " " + argumentRemoteObject.Description
 			}
 		default:
 			return

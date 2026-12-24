@@ -127,7 +127,7 @@ func TestDecodeSnapshotRejectsInvalidArrowOwnerSlot(t *testing.T) {
 	}
 }
 
-func marshalForTest(t *testing.T, message proto.Message) []byte {
+func marshalProtobufMessageForTest(t *testing.T, message proto.Message) []byte {
 	t.Helper()
 	messageBytes, err := proto.Marshal(message)
 	if err != nil {
@@ -138,7 +138,7 @@ func marshalForTest(t *testing.T, message proto.Message) []byte {
 
 func serverEnvelopeBytes(t *testing.T, snapshotMessage *protocolpb.SnapshotMessage) []byte {
 	t.Helper()
-	return marshalForTest(t, &protocolpb.ServerMessage{Message: &protocolpb.ServerMessage_Snapshot{Snapshot: snapshotMessage}})
+	return marshalProtobufMessageForTest(t, &protocolpb.ServerMessage{Message: &protocolpb.ServerMessage_Snapshot{Snapshot: snapshotMessage}})
 }
 
 func validSnapshotPlayers() []*protocolpb.SnapshotPlayer {
@@ -146,7 +146,7 @@ func validSnapshotPlayers() []*protocolpb.SnapshotPlayer {
 }
 
 func TestDecodeInputMessageMasksUnknownMovementFlags(t *testing.T) {
-	messageBytes := marshalForTest(t, &protocolpb.ClientMessage{Message: &protocolpb.ClientMessage_Input{Input: &protocolpb.InputMessage{MovementFlags: 0xFF}}})
+	messageBytes := marshalProtobufMessageForTest(t, &protocolpb.ClientMessage{Message: &protocolpb.ClientMessage_Input{Input: &protocolpb.InputMessage{MovementFlags: 0xFF}}})
 	playerInput, err := DecodeInputMessage(messageBytes)
 	if err != nil {
 		t.Fatalf("decode: %v", err)
@@ -179,10 +179,10 @@ func TestDecodeRejectsGarbageBytes(t *testing.T) {
 }
 
 func TestDecodeRejectsEmptyEnvelope(t *testing.T) {
-	if _, err := DecodeServerMessage(marshalForTest(t, &protocolpb.ServerMessage{})); !errors.Is(err, ErrUnknownMessageType) {
+	if _, err := DecodeServerMessage(marshalProtobufMessageForTest(t, &protocolpb.ServerMessage{})); !errors.Is(err, ErrUnknownMessageType) {
 		t.Fatalf("server: %v", err)
 	}
-	if _, err := DecodeInputMessage(marshalForTest(t, &protocolpb.ClientMessage{})); !errors.Is(err, ErrUnknownMessageType) {
+	if _, err := DecodeInputMessage(marshalProtobufMessageForTest(t, &protocolpb.ClientMessage{})); !errors.Is(err, ErrUnknownMessageType) {
 		t.Fatalf("client: %v", err)
 	}
 }
@@ -227,15 +227,15 @@ func TestDecodeSnapshotRejectsOutOfRangeValues(t *testing.T) {
 		mutate        func(snapshotMessage *protocolpb.SnapshotMessage)
 		expectedError error
 	}{
-		{"health 256", func(m *protocolpb.SnapshotMessage) { m.Players[0].HealthPointCount = 256 }, ErrValueOutOfRange},
-		{"round wins 256", func(m *protocolpb.SnapshotMessage) { m.Players[0].RoundWinCount = 256 }, ErrValueOutOfRange},
-		{"phase ms 70000", func(m *protocolpb.SnapshotMessage) { m.PhaseRemainingMilliseconds = 70000 }, ErrValueOutOfRange},
-		{"phase 9", func(m *protocolpb.SnapshotMessage) { m.Phase = 9 }, ErrValueOutOfRange},
-		{"owner slot 2", func(m *protocolpb.SnapshotMessage) {
-			m.Arrows = []*protocolpb.SnapshotArrow{{OwnerSlot: 2}}
+		{"health 256", func(snapshotMessage *protocolpb.SnapshotMessage) { snapshotMessage.Players[0].HealthPointCount = 256 }, ErrValueOutOfRange},
+		{"round wins 256", func(snapshotMessage *protocolpb.SnapshotMessage) { snapshotMessage.Players[0].RoundWinCount = 256 }, ErrValueOutOfRange},
+		{"phase ms 70000", func(snapshotMessage *protocolpb.SnapshotMessage) { snapshotMessage.PhaseRemainingMilliseconds = 70000 }, ErrValueOutOfRange},
+		{"phase 9", func(snapshotMessage *protocolpb.SnapshotMessage) { snapshotMessage.Phase = 9 }, ErrValueOutOfRange},
+		{"owner slot 2", func(snapshotMessage *protocolpb.SnapshotMessage) {
+			snapshotMessage.Arrows = []*protocolpb.SnapshotArrow{{OwnerSlot: 2}}
 		}, ErrInvalidPlayerSlot},
-		{"owner slot 256", func(m *protocolpb.SnapshotMessage) {
-			m.Arrows = []*protocolpb.SnapshotArrow{{OwnerSlot: 256}}
+		{"owner slot 256", func(snapshotMessage *protocolpb.SnapshotMessage) {
+			snapshotMessage.Arrows = []*protocolpb.SnapshotArrow{{OwnerSlot: 256}}
 		}, ErrValueOutOfRange},
 	}
 	for _, testCase := range testCases {
@@ -250,11 +250,11 @@ func TestDecodeSnapshotRejectsOutOfRangeValues(t *testing.T) {
 }
 
 func TestDecodeWelcomeAndRejectedRejectOutOfRangeValues(t *testing.T) {
-	welcomeBytes := marshalForTest(t, &protocolpb.ServerMessage{Message: &protocolpb.ServerMessage_Welcome{Welcome: &protocolpb.WelcomeMessage{TickCountPerSecond: 256}}})
+	welcomeBytes := marshalProtobufMessageForTest(t, &protocolpb.ServerMessage{Message: &protocolpb.ServerMessage_Welcome{Welcome: &protocolpb.WelcomeMessage{TickCountPerSecond: 256}}})
 	if _, err := DecodeServerMessage(welcomeBytes); !errors.Is(err, ErrValueOutOfRange) {
 		t.Fatalf("welcome: %v", err)
 	}
-	rejectedBytes := marshalForTest(t, &protocolpb.ServerMessage{Message: &protocolpb.ServerMessage_Rejected{Rejected: &protocolpb.RejectedMessage{Reason: 9}}})
+	rejectedBytes := marshalProtobufMessageForTest(t, &protocolpb.ServerMessage{Message: &protocolpb.ServerMessage_Rejected{Rejected: &protocolpb.RejectedMessage{Reason: 9}}})
 	if _, err := DecodeServerMessage(rejectedBytes); !errors.Is(err, ErrValueOutOfRange) {
 		t.Fatalf("rejected: %v", err)
 	}
@@ -269,9 +269,9 @@ func TestDecodeSnapshotTreatsMissingVectorAsZero(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	decodedSnapshot := decodedMessage.(SnapshotMessage)
-	if decodedSnapshot.Players[0].Position != (simulation.Vector{}) || decodedSnapshot.Arrows[0].Position != (simulation.Vector{}) || decodedSnapshot.Arrows[0].Velocity != (simulation.Vector{}) {
-		t.Fatalf("decoded %+v", decodedSnapshot)
+	decodedSnapshotMessage := decodedMessage.(SnapshotMessage)
+	if decodedSnapshotMessage.Players[0].Position != (simulation.Vector{}) || decodedSnapshotMessage.Arrows[0].Position != (simulation.Vector{}) || decodedSnapshotMessage.Arrows[0].Velocity != (simulation.Vector{}) {
+		t.Fatalf("decoded %+v", decodedSnapshotMessage)
 	}
 }
 

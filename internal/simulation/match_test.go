@@ -41,9 +41,9 @@ func TestAddSecondPlayerStartsCountdown(t *testing.T) {
 	if matchState.PhaseRemainingTickCount != 90 {
 		t.Fatalf("PhaseRemainingTickCount = %d, want 90", matchState.PhaseRemainingTickCount)
 	}
-	for slot, player := range matchState.Players {
-		if player.Position != SpawnPositions[slot] || player.HealthPointCount != 100 {
-			t.Errorf("slot %d not at spawn with full health: %+v", slot, player)
+	for slot, playerState := range matchState.Players {
+		if playerState.Position != SpawnPositions[slot] || playerState.HealthPointCount != 100 {
+			t.Errorf("slot %d not at spawn with full health: %+v", slot, playerState)
 		}
 	}
 }

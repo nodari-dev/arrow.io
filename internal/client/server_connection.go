@@ -38,8 +38,8 @@ type ServerConnection struct {
 
 // ConnectToServer dials the server and starts the reader and writer goroutines.
 // The context bounds only the dial; call CloseServerConnection to disconnect.
-func ConnectToServer(ctx context.Context, webSocketURL string) (*ServerConnection, error) {
-	webSocketConnection, _, err := websocket.Dial(ctx, webSocketURL, nil)
+func ConnectToServer(dialContext context.Context, webSocketURL string) (*ServerConnection, error) {
+	webSocketConnection, _, err := websocket.Dial(dialContext, webSocketURL, nil)
 	if err != nil {
 		return nil, err
 	}

@@ -15,13 +15,13 @@ func newRoundMatchState(firstPosition, secondPosition Vector) MatchState {
 	return matchState
 }
 
-func inputsForSlot(playerSlot int, playerInputs ...PlayerInput) [PlayerSlotCount][]PlayerInput {
+func newPlayerInputsBySlot(playerSlot int, playerInputs ...PlayerInput) [PlayerSlotCount][]PlayerInput {
 	var playerInputsBySlot [PlayerSlotCount][]PlayerInput
 	playerInputsBySlot[playerSlot] = playerInputs
 	return playerInputsBySlot
 }
 
-func stepIdleTickCount(matchState MatchState, tickCount int) MatchState {
+func stepMatchWithoutInputs(matchState MatchState, tickCount int) MatchState {
 	for range tickCount {
 		matchState = StepMatch(matchState, [PlayerSlotCount][]PlayerInput{})
 	}
@@ -31,7 +31,7 @@ func stepIdleTickCount(matchState MatchState, tickCount int) MatchState {
 // arrowHeadingForSecondPlayer returns an arrow of the first player that hits the second player on the next step.
 func arrowHeadingForSecondPlayer(matchState MatchState, arrowID uint32) ArrowState {
 	arrow := NewArrow(arrowID, 0, matchState.Players[0].Position, 0)
-	arrow.Position = matchState.Players[1].Position.Add(Vector{-10, 0})
+	arrow.Position = matchState.Players[1].Position.AddVector(Vector{-10, 0})
 	return arrow
 }
 
@@ -39,7 +39,7 @@ var fireInput = PlayerInput{IsFireHeld: true}
 
 func TestWaitingPlayerCanMoveButNotFire(t *testing.T) {
 	matchState := AddPlayer(NewMatchState(), 0)
-	matchState = StepMatch(matchState, inputsForSlot(0, PlayerInput{MovementFlags: MovementFlagRight, IsFireHeld: true}))
+	matchState = StepMatch(matchState, newPlayerInputsBySlot(0, PlayerInput{MovementFlags: MovementFlagRight, IsFireHeld: true}))
 	assertNear(t, matchState.Players[0].Position.X, SpawnPositions[0].X+8, 0.001)
 	if len(matchState.Arrows) != 0 {
 		t.Fatalf("arrows = %d, want 0", len(matchState.Arrows))
@@ -51,7 +51,7 @@ func TestWaitingPlayerCanMoveButNotFire(t *testing.T) {
 
 func TestWaitingIgnoresInputForAbsentSlot(t *testing.T) {
 	matchState := AddPlayer(NewMatchState(), 0)
-	matchState = StepMatch(matchState, inputsForSlot(1, PlayerInput{MovementFlags: MovementFlagLeft}))
+	matchState = StepMatch(matchState, newPlayerInputsBySlot(1, PlayerInput{MovementFlags: MovementFlagLeft}))
 	if matchState.Players[1].Position != (Vector{}) || matchState.Players[1].IsPresent {
 		t.Fatalf("absent slot changed: %+v", matchState.Players[1])
 	}
@@ -59,7 +59,7 @@ func TestWaitingIgnoresInputForAbsentSlot(t *testing.T) {
 
 func TestCountdownBlocksMovementAndFire(t *testing.T) {
 	matchState := AddPlayer(AddPlayer(NewMatchState(), 0), 1)
-	matchState = StepMatch(matchState, inputsForSlot(0, PlayerInput{MovementFlags: MovementFlagRight, IsFireHeld: true}))
+	matchState = StepMatch(matchState, newPlayerInputsBySlot(0, PlayerInput{MovementFlags: MovementFlagRight, IsFireHeld: true}))
 	if matchState.Players[0].Position != SpawnPositions[0] || len(matchState.Arrows) != 0 {
 		t.Fatalf("countdown allowed action: %+v", matchState.Players[0])
 	}
@@ -70,11 +70,11 @@ func TestCountdownBlocksMovementAndFire(t *testing.T) {
 
 func TestCountdownEndsIntoRound(t *testing.T) {
 	matchState := AddPlayer(AddPlayer(NewMatchState(), 0), 1)
-	matchState = stepIdleTickCount(matchState, 89)
+	matchState = stepMatchWithoutInputs(matchState, 89)
 	if matchState.Phase != PhaseCountdown {
 		t.Fatalf("Phase after 89 = %d, want Countdown", matchState.Phase)
 	}
-	matchState = stepIdleTickCount(matchState, 1)
+	matchState = stepMatchWithoutInputs(matchState, 1)
 	if matchState.Phase != PhaseRound {
 		t.Fatalf("Phase after 90 = %d, want Round", matchState.Phase)
 	}
@@ -83,7 +83,7 @@ func TestCountdownEndsIntoRound(t *testing.T) {
 func TestRoundFireRespectsCooldown(t *testing.T) {
 	matchState := newRoundMatchState(Vector{100, 360}, Vector{1180, 360})
 	for range 13 {
-		matchState = StepMatch(matchState, inputsForSlot(0, fireInput))
+		matchState = StepMatch(matchState, newPlayerInputsBySlot(0, fireInput))
 	}
 	if matchState.NextArrowID != 2 {
 		t.Fatalf("arrows spawned = %d, want 2", matchState.NextArrowID)
@@ -94,7 +94,7 @@ func TestFireWhileMovingAndStanding(t *testing.T) {
 	for name, movementFlags := range map[string]MovementFlags{"moving": MovementFlagDown, "standing": 0} {
 		t.Run(name, func(t *testing.T) {
 			matchState := newRoundMatchState(Vector{100, 360}, Vector{1180, 360})
-			matchState = StepMatch(matchState, inputsForSlot(0, PlayerInput{MovementFlags: movementFlags, IsFireHeld: true}))
+			matchState = StepMatch(matchState, newPlayerInputsBySlot(0, PlayerInput{MovementFlags: movementFlags, IsFireHeld: true}))
 			if matchState.NextArrowID != 1 || len(matchState.Arrows) != 1 {
 				t.Fatalf("spawned %d, in flight %d, want 1 and 1", matchState.NextArrowID, len(matchState.Arrows))
 			}
@@ -135,9 +135,9 @@ func TestSameTickDeathIsDraw(t *testing.T) {
 	matchState.Players[0].HealthPointCount = 20
 	matchState.Players[1].HealthPointCount = 20
 	firstPlayerArrow := NewArrow(0, 1, matchState.Players[0].Position, 0)
-	firstPlayerArrow.Position = matchState.Players[0].Position.Add(Vector{10, 0})
+	firstPlayerArrow.Position = matchState.Players[0].Position.AddVector(Vector{10, 0})
 	secondPlayerArrow := NewArrow(1, 0, matchState.Players[1].Position, 0)
-	secondPlayerArrow.Position = matchState.Players[1].Position.Add(Vector{-10, 0})
+	secondPlayerArrow.Position = matchState.Players[1].Position.AddVector(Vector{-10, 0})
 	matchState.Arrows = []ArrowState{firstPlayerArrow, secondPlayerArrow}
 	matchState = StepMatch(matchState, [PlayerSlotCount][]PlayerInput{})
 	if matchState.Phase != PhaseRoundOver || matchState.LastRoundWinnerSlot != -1 {
@@ -154,13 +154,13 @@ func TestRoundOverLeadsToCountdown(t *testing.T) {
 	matchState.Phase = PhaseRoundOver
 	matchState.PhaseRemainingTickCount = 60
 	matchState.Arrows = []ArrowState{NewArrow(0, 0, Vector{500, 100}, 0)}
-	matchState = stepIdleTickCount(matchState, 60)
+	matchState = stepMatchWithoutInputs(matchState, 60)
 	if matchState.Phase != PhaseCountdown || matchState.PhaseRemainingTickCount != 90 {
 		t.Fatalf("Phase %d remaining %d, want Countdown and 90", matchState.Phase, matchState.PhaseRemainingTickCount)
 	}
-	for slot, player := range matchState.Players {
-		if player.Position != SpawnPositions[slot] || player.HealthPointCount != 100 {
-			t.Errorf("slot %d not reset: %+v", slot, player)
+	for slot, playerState := range matchState.Players {
+		if playerState.Position != SpawnPositions[slot] || playerState.HealthPointCount != 100 {
+			t.Errorf("slot %d not reset: %+v", slot, playerState)
 		}
 	}
 	if len(matchState.Arrows) != 0 {
@@ -187,7 +187,7 @@ func TestMatchOverRestartsWithZeroRoundWins(t *testing.T) {
 	matchState.PhaseRemainingTickCount = 150
 	matchState.MatchWinnerSlot = 0
 	matchState.LastRoundWinnerSlot = 0
-	matchState = stepIdleTickCount(matchState, 150)
+	matchState = stepMatchWithoutInputs(matchState, 150)
 	if matchState.Phase != PhaseCountdown {
 		t.Fatalf("Phase = %d, want Countdown", matchState.Phase)
 	}
@@ -202,7 +202,7 @@ func TestMatchOverRestartsWithZeroRoundWins(t *testing.T) {
 func TestStepMatchAppliesEveryQueuedInput(t *testing.T) {
 	matchState := newRoundMatchState(Vector{100, 360}, Vector{1180, 360})
 	rightPlayerInput := PlayerInput{MovementFlags: MovementFlagRight}
-	matchState = StepMatch(matchState, inputsForSlot(0, rightPlayerInput, rightPlayerInput))
+	matchState = StepMatch(matchState, newPlayerInputsBySlot(0, rightPlayerInput, rightPlayerInput))
 	assertNear(t, matchState.Players[0].Position.X, 116, 0.001)
 }
 
@@ -211,7 +211,7 @@ func TestStepMatchDoesNotMutateInputState(t *testing.T) {
 	matchState.Arrows = make([]ArrowState, 1, 4)
 	matchState.Arrows[0] = NewArrow(0, 0, Vector{300, 360}, 0)
 	arrowsBefore := slices.Clone(matchState.Arrows)
-	steppedMatchState := StepMatch(matchState, inputsForSlot(0, fireInput))
+	steppedMatchState := StepMatch(matchState, newPlayerInputsBySlot(0, fireInput))
 	if steppedMatchState.NextArrowID != 1 {
 		t.Fatal("test setup: step should have fired")
 	}

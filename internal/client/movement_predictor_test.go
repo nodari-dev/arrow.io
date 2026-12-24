@@ -7,7 +7,7 @@ import (
 	"arrowio/internal/simulation"
 )
 
-func rightInput(sequenceNumber uint32) simulation.PlayerInput {
+func newRightMovementPlayerInput(sequenceNumber uint32) simulation.PlayerInput {
 	return simulation.PlayerInput{SequenceNumber: sequenceNumber, MovementFlags: simulation.MovementFlagRight}
 }
 
@@ -33,7 +33,7 @@ func TestNextPlayerInputIncrementsSequence(t *testing.T) {
 
 func TestApplyLocalInputMovesImmediately(t *testing.T) {
 	movementPredictor := newSnappedPredictor(simulation.Vector{X: 640, Y: 600})
-	movementPredictor.ApplyLocalInput(rightInput(1), simulation.PhaseRound)
+	movementPredictor.ApplyLocalInput(newRightMovementPlayerInput(1), simulation.PhaseRound)
 	if got := movementPredictor.PredictedPosition(); got != (simulation.Vector{X: 648, Y: 600}) {
 		t.Fatalf("predicted = %+v, want {648 600}", got)
 	}
@@ -41,7 +41,7 @@ func TestApplyLocalInputMovesImmediately(t *testing.T) {
 
 func TestApplyLocalInputIgnoresMovementDuringCountdown(t *testing.T) {
 	movementPredictor := newSnappedPredictor(simulation.Vector{X: 640, Y: 600})
-	movementPredictor.ApplyLocalInput(rightInput(1), simulation.PhaseCountdown)
+	movementPredictor.ApplyLocalInput(newRightMovementPlayerInput(1), simulation.PhaseCountdown)
 	if got := movementPredictor.PredictedPosition(); got != (simulation.Vector{X: 640, Y: 600}) {
 		t.Fatalf("predicted = %+v, want unchanged", got)
 	}
@@ -53,7 +53,7 @@ func TestApplyLocalInputIgnoresMovementDuringCountdown(t *testing.T) {
 func TestReconcileReplaysUnacknowledgedInputs(t *testing.T) {
 	movementPredictor := newSnappedPredictor(simulation.Vector{X: 640, Y: 600})
 	for sequenceNumber := uint32(1); sequenceNumber <= 5; sequenceNumber++ {
-		movementPredictor.ApplyLocalInput(rightInput(sequenceNumber), simulation.PhaseRound)
+		movementPredictor.ApplyLocalInput(newRightMovementPlayerInput(sequenceNumber), simulation.PhaseRound)
 	}
 	movementPredictor.ReconcileWithServerState(simulation.Vector{X: 656, Y: 600}, 2, simulation.PhaseRound)
 	if got := movementPredictor.PredictedPosition(); got != (simulation.Vector{X: 680, Y: 600}) {
@@ -66,7 +66,7 @@ func TestReconcileReplaysUnacknowledgedInputs(t *testing.T) {
 
 func TestReconcileDoesNotReplayDuringCountdown(t *testing.T) {
 	movementPredictor := newSnappedPredictor(simulation.Vector{X: 640, Y: 600})
-	movementPredictor.ApplyLocalInput(rightInput(1), simulation.PhaseCountdown)
+	movementPredictor.ApplyLocalInput(newRightMovementPlayerInput(1), simulation.PhaseCountdown)
 	movementPredictor.ReconcileWithServerState(simulation.Vector{X: 640, Y: 600}, 0, simulation.PhaseCountdown)
 	if got := movementPredictor.PredictedPosition(); got != (simulation.Vector{X: 640, Y: 600}) {
 		t.Fatalf("predicted = %+v, want {640 600}", got)
@@ -104,7 +104,7 @@ func TestReconcileSnapsOnLargeCorrection(t *testing.T) {
 
 func TestDisplayedPositionLerpsBetweenTicks(t *testing.T) {
 	movementPredictor := newSnappedPredictor(simulation.Vector{X: 640, Y: 600})
-	movementPredictor.ApplyLocalInput(rightInput(1), simulation.PhaseRound)
+	movementPredictor.ApplyLocalInput(newRightMovementPlayerInput(1), simulation.PhaseRound)
 	if got := movementPredictor.DisplayedPosition(0.5); got != (simulation.Vector{X: 644, Y: 600}) {
 		t.Fatalf("displayed = %+v, want {644 600}", got)
 	}
@@ -113,7 +113,7 @@ func TestDisplayedPositionLerpsBetweenTicks(t *testing.T) {
 func TestPendingInputsAreCapped(t *testing.T) {
 	movementPredictor := newSnappedPredictor(simulation.Vector{X: 100, Y: 600})
 	for sequenceNumber := uint32(1); sequenceNumber <= 200; sequenceNumber++ {
-		movementPredictor.ApplyLocalInput(rightInput(sequenceNumber), simulation.PhaseRound)
+		movementPredictor.ApplyLocalInput(newRightMovementPlayerInput(sequenceNumber), simulation.PhaseRound)
 	}
 	if movementPredictor.PendingInputCount() != MaximumPendingInputCount {
 		t.Fatalf("pending = %d, want %d", movementPredictor.PendingInputCount(), MaximumPendingInputCount)
@@ -123,11 +123,11 @@ func TestPendingInputsAreCapped(t *testing.T) {
 func TestDisplayedPositionIsSpawnWhenCountdownStartsAfterMoving(t *testing.T) {
 	movementPredictor := newSnappedPredictor(simulation.Vector{X: 900, Y: 300})
 	for sequenceNumber := uint32(1); sequenceNumber <= 10; sequenceNumber++ {
-		movementPredictor.ApplyLocalInput(rightInput(sequenceNumber), simulation.PhaseRound)
+		movementPredictor.ApplyLocalInput(newRightMovementPlayerInput(sequenceNumber), simulation.PhaseRound)
 	}
 	spawnPosition := simulation.SpawnPositions[0]
 	movementPredictor.ReconcileWithServerState(spawnPosition, 4, simulation.PhaseCountdown)
-	movementPredictor.ApplyLocalInput(rightInput(11), simulation.PhaseCountdown)
+	movementPredictor.ApplyLocalInput(newRightMovementPlayerInput(11), simulation.PhaseCountdown)
 	for _, tickFraction := range []float32{0, 0.5, 1} {
 		if got := movementPredictor.DisplayedPosition(tickFraction); got != spawnPosition {
 			t.Fatalf("displayed(%v) = %+v, want spawn %+v", tickFraction, got, spawnPosition)

@@ -115,13 +115,13 @@ func TestWebSocketHandlerMovesPlayerFromInput(t *testing.T) {
 	webSocketConnection := dialTestServer(t, httpServer)
 	readWelcomeMessage(t, webSocketConnection)
 	firstSnapshotMessage := readSnapshotMessage(t, webSocketConnection)
-	initialPositionX := firstSnapshotMessage.Players[0].Position.X
+	initialPositionXUnits := firstSnapshotMessage.Players[0].Position.X
 	for sequenceNumber := uint32(1); sequenceNumber <= 5; sequenceNumber++ {
 		writeBinaryMessage(t, webSocketConnection, protocol.EncodeInputMessage(newRightMovementPlayerInput(sequenceNumber)))
 	}
 	for range 60 {
 		snapshotMessage := readSnapshotMessage(t, webSocketConnection)
-		if snapshotMessage.Players[0].LastAppliedInputSequenceNumber > 0 && snapshotMessage.Players[0].Position.X > initialPositionX {
+		if snapshotMessage.Players[0].LastAppliedInputSequenceNumber > 0 && snapshotMessage.Players[0].Position.X > initialPositionXUnits {
 			return
 		}
 	}
@@ -192,11 +192,11 @@ func TestWebSocketHandlerFreesSlotOnDisconnect(t *testing.T) {
 
 func TestWebSocketHandlerDelaysMessagesWithSimulatedLatency(t *testing.T) {
 	httpServer := startTestServer(t, ConnectionLatencyOptions{SimulatedLatencyMilliseconds: 200})
-	startTime := time.Now()
+	startedAt := time.Now()
 	webSocketConnection := dialTestServer(t, httpServer)
 	readWelcomeMessage(t, webSocketConnection)
-	if elapsed := time.Since(startTime); elapsed < 100*time.Millisecond {
-		t.Fatalf("welcome arrived after %v, want at least 100ms", elapsed)
+	if elapsedDuration := time.Since(startedAt); elapsedDuration < 100*time.Millisecond {
+		t.Fatalf("welcome arrived after %v, want at least 100ms", elapsedDuration)
 	}
 }
 

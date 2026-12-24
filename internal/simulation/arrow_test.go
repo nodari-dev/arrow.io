@@ -4,7 +4,7 @@ import "testing"
 
 var allPlayersPresent = [PlayerSlotCount]bool{true, true}
 
-func advanceArrowsAgainstPlayersAtSpawn(arrows []ArrowState) ArrowFlightResult {
+func advanceArrowsAgainstPlayersAtSpawn(arrows []ArrowState) AdvanceArrowsResult {
 	return AdvanceArrows(arrows, SpawnPositions, allPlayersPresent)
 }
 
@@ -22,25 +22,25 @@ func TestNewArrowSpawnsAtShooterEdgeAlongAim(t *testing.T) {
 
 func TestAdvanceArrowsMovesOneTickOfDistance(t *testing.T) {
 	arrow := NewArrow(1, 0, Vector{200, 600}, 0)
-	result := advanceArrowsAgainstPlayersAtSpawn([]ArrowState{arrow})
-	if len(result.RemainingArrows) != 1 {
-		t.Fatalf("remaining = %d, want 1", len(result.RemainingArrows))
+	advanceArrowsResult := advanceArrowsAgainstPlayersAtSpawn([]ArrowState{arrow})
+	if len(advanceArrowsResult.RemainingArrows) != 1 {
+		t.Fatalf("remaining = %d, want 1", len(advanceArrowsResult.RemainingArrows))
 	}
-	assertNear(t, result.RemainingArrows[0].Position.X, arrow.Position.X+24, 0.001)
-	assertNear(t, result.RemainingArrows[0].Position.Y, arrow.Position.Y, 0.001)
-	if result.RemainingArrows[0].LifetimeRemainingTickCount != 59 {
-		t.Fatalf("lifetime = %d, want 59", result.RemainingArrows[0].LifetimeRemainingTickCount)
+	assertNear(t, advanceArrowsResult.RemainingArrows[0].Position.X, arrow.Position.X+24, 0.001)
+	assertNear(t, advanceArrowsResult.RemainingArrows[0].Position.Y, arrow.Position.Y, 0.001)
+	if advanceArrowsResult.RemainingArrows[0].LifetimeRemainingTickCount != 59 {
+		t.Fatalf("lifetime = %d, want 59", advanceArrowsResult.RemainingArrows[0].LifetimeRemainingTickCount)
 	}
 }
 
 func TestArrowHitsOpponentAndDisappears(t *testing.T) {
 	arrow := NewArrow(1, 0, Vector{1120, 360}, 0)
-	result := advanceArrowsAgainstPlayersAtSpawn([]ArrowState{arrow})
-	if result.HitCountBySlot != [PlayerSlotCount]int{0, 1} {
-		t.Fatalf("HitCountBySlot = %v, want [0 1]", result.HitCountBySlot)
+	advanceArrowsResult := advanceArrowsAgainstPlayersAtSpawn([]ArrowState{arrow})
+	if advanceArrowsResult.HitCountBySlot != [PlayerSlotCount]int{0, 1} {
+		t.Fatalf("HitCountBySlot = %v, want [0 1]", advanceArrowsResult.HitCountBySlot)
 	}
-	if len(result.RemainingArrows) != 0 {
-		t.Fatalf("remaining = %d, want 0", len(result.RemainingArrows))
+	if len(advanceArrowsResult.RemainingArrows) != 0 {
+		t.Fatalf("remaining = %d, want 0", len(advanceArrowsResult.RemainingArrows))
 	}
 }
 
@@ -50,35 +50,35 @@ func TestFastArrowDoesNotTunnelThroughPlayer(t *testing.T) {
 	players := [PlayerSlotCount]Vector{{0, 0}, {500, 600}}
 	arrow := ArrowState{ArrowID: 1, OwnerSlot: 0, Position: Vector{488, 622}, Velocity: Vector{720, 0}, LifetimeRemainingTickCount: 10}
 	hitRadiusUnits := float32(PlayerRadiusUnits + ArrowRadiusUnits)
-	if arrow.Position.Subtract(players[1]).LengthUnits() <= hitRadiusUnits ||
-		arrow.Position.Add(Vector{24, 0}).Subtract(players[1]).LengthUnits() <= hitRadiusUnits {
+	if arrow.Position.SubtractVector(players[1]).LengthUnits() <= hitRadiusUnits ||
+		arrow.Position.AddVector(Vector{24, 0}).SubtractVector(players[1]).LengthUnits() <= hitRadiusUnits {
 		t.Fatal("test setup: endpoints must be outside hit circle")
 	}
-	result := AdvanceArrows([]ArrowState{arrow}, players, allPlayersPresent)
-	if result.HitCountBySlot[1] != 1 || len(result.RemainingArrows) != 0 {
-		t.Fatalf("expected hit, got %+v", result)
+	advanceArrowsResult := AdvanceArrows([]ArrowState{arrow}, players, allPlayersPresent)
+	if advanceArrowsResult.HitCountBySlot[1] != 1 || len(advanceArrowsResult.RemainingArrows) != 0 {
+		t.Fatalf("expected hit, got %+v", advanceArrowsResult)
 	}
 }
 
 func TestArrowNeverHitsItsOwner(t *testing.T) {
 	arrow := ArrowState{ArrowID: 1, OwnerSlot: 0, Position: SpawnPositions[0], Velocity: Vector{720, 0}, LifetimeRemainingTickCount: 10}
-	result := advanceArrowsAgainstPlayersAtSpawn([]ArrowState{arrow})
-	if result.HitCountBySlot != [PlayerSlotCount]int{} {
-		t.Fatalf("HitCountBySlot = %v, want zeros", result.HitCountBySlot)
+	advanceArrowsResult := advanceArrowsAgainstPlayersAtSpawn([]ArrowState{arrow})
+	if advanceArrowsResult.HitCountBySlot != [PlayerSlotCount]int{} {
+		t.Fatalf("HitCountBySlot = %v, want zeros", advanceArrowsResult.HitCountBySlot)
 	}
-	if len(result.RemainingArrows) != 1 {
-		t.Fatalf("remaining = %d, want 1", len(result.RemainingArrows))
+	if len(advanceArrowsResult.RemainingArrows) != 1 {
+		t.Fatalf("remaining = %d, want 1", len(advanceArrowsResult.RemainingArrows))
 	}
 }
 
 func TestArrowIgnoresAbsentPlayer(t *testing.T) {
 	arrow := NewArrow(1, 0, Vector{1120, 360}, 0)
-	result := AdvanceArrows([]ArrowState{arrow}, SpawnPositions, [PlayerSlotCount]bool{true, false})
-	if result.HitCountBySlot != [PlayerSlotCount]int{} {
-		t.Fatalf("HitCountBySlot = %v, want zeros", result.HitCountBySlot)
+	advanceArrowsResult := AdvanceArrows([]ArrowState{arrow}, SpawnPositions, [PlayerSlotCount]bool{true, false})
+	if advanceArrowsResult.HitCountBySlot != [PlayerSlotCount]int{} {
+		t.Fatalf("HitCountBySlot = %v, want zeros", advanceArrowsResult.HitCountBySlot)
 	}
-	if len(result.RemainingArrows) != 1 {
-		t.Fatalf("remaining = %d, want 1", len(result.RemainingArrows))
+	if len(advanceArrowsResult.RemainingArrows) != 1 {
+		t.Fatalf("remaining = %d, want 1", len(advanceArrowsResult.RemainingArrows))
 	}
 }
 
@@ -86,11 +86,11 @@ func TestArrowIsDestroyedByWall(t *testing.T) {
 	wall := ArenaWalls[0]
 	arrow := ArrowState{ArrowID: 1, OwnerSlot: 0, Position: Vector{wall.Minimum.X - 30, 360}, Velocity: Vector{720, 0}, LifetimeRemainingTickCount: 60}
 	arrows := []ArrowState{arrow}
-	for tick := 0; tick < 5 && len(arrows) > 0; tick++ {
+	for tickIndex := 0; tickIndex < 5 && len(arrows) > 0; tickIndex++ {
 		arrows = advanceArrowsAgainstPlayersAtSpawn(arrows).RemainingArrows
-		for _, remaining := range arrows {
-			if remaining.Position.X+ArrowRadiusUnits > wall.Minimum.X {
-				t.Fatalf("arrow entered wall: %+v", remaining)
+		for _, remainingArrow := range arrows {
+			if remainingArrow.Position.X+ArrowRadiusUnits > wall.Minimum.X {
+				t.Fatalf("arrow entered wall: %+v", remainingArrow)
 			}
 		}
 	}
@@ -103,23 +103,23 @@ func TestArrowSpawnedInsideWallIsDestroyed(t *testing.T) {
 	wall := ArenaWalls[0]
 	shooterPosition := Vector{wall.Minimum.X - PlayerRadiusUnits, 360}
 	arrows := []ArrowState{NewArrow(1, 0, shooterPosition, 0)}
-	for tick := 0; tick < 5; tick++ {
-		result := advanceArrowsAgainstPlayersAtSpawn(arrows)
-		if result.HitCountBySlot != [PlayerSlotCount]int{} {
-			t.Fatalf("unexpected hits: %v", result.HitCountBySlot)
+	for tickIndex := 0; tickIndex < 5; tickIndex++ {
+		advanceArrowsResult := advanceArrowsAgainstPlayersAtSpawn(arrows)
+		if advanceArrowsResult.HitCountBySlot != [PlayerSlotCount]int{} {
+			t.Fatalf("unexpected hits: %v", advanceArrowsResult.HitCountBySlot)
 		}
-		arrows = result.RemainingArrows
+		arrows = advanceArrowsResult.RemainingArrows
 		if len(arrows) != 0 {
-			t.Fatalf("tick %d: arrow survived: %+v", tick, arrows)
+			t.Fatalf("tick %d: arrow survived: %+v", tickIndex, arrows)
 		}
 	}
 }
 
 func TestArrowLeavingArenaIsRemoved(t *testing.T) {
 	arrow := ArrowState{ArrowID: 1, OwnerSlot: 0, Position: Vector{1270, 100}, Velocity: Vector{720, 0}, LifetimeRemainingTickCount: 60}
-	result := advanceArrowsAgainstPlayersAtSpawn([]ArrowState{arrow})
-	if len(result.RemainingArrows) != 0 {
-		t.Fatalf("remaining = %d, want 0", len(result.RemainingArrows))
+	advanceArrowsResult := advanceArrowsAgainstPlayersAtSpawn([]ArrowState{arrow})
+	if len(advanceArrowsResult.RemainingArrows) != 0 {
+		t.Fatalf("remaining = %d, want 0", len(advanceArrowsResult.RemainingArrows))
 	}
 }
 
@@ -127,12 +127,12 @@ func TestArrowExpiresAfterLifetime(t *testing.T) {
 	newArrow := func(lifetimeRemainingTickCount int) ArrowState {
 		return ArrowState{ArrowID: 1, OwnerSlot: 0, Position: Vector{100, 100}, Velocity: Vector{720, 0}, LifetimeRemainingTickCount: lifetimeRemainingTickCount}
 	}
-	result := advanceArrowsAgainstPlayersAtSpawn([]ArrowState{newArrow(2)})
-	if len(result.RemainingArrows) != 1 || result.RemainingArrows[0].LifetimeRemainingTickCount != 1 {
-		t.Fatalf("lifetime 2 should survive with 1 left: %+v", result.RemainingArrows)
+	advanceArrowsResult := advanceArrowsAgainstPlayersAtSpawn([]ArrowState{newArrow(2)})
+	if len(advanceArrowsResult.RemainingArrows) != 1 || advanceArrowsResult.RemainingArrows[0].LifetimeRemainingTickCount != 1 {
+		t.Fatalf("lifetime 2 should survive with 1 left: %+v", advanceArrowsResult.RemainingArrows)
 	}
-	result = advanceArrowsAgainstPlayersAtSpawn([]ArrowState{newArrow(1)})
-	if len(result.RemainingArrows) != 0 {
-		t.Fatalf("lifetime 1 should expire: %+v", result.RemainingArrows)
+	advanceArrowsResult = advanceArrowsAgainstPlayersAtSpawn([]ArrowState{newArrow(1)})
+	if len(advanceArrowsResult.RemainingArrows) != 0 {
+		t.Fatalf("lifetime 1 should expire: %+v", advanceArrowsResult.RemainingArrows)
 	}
 }

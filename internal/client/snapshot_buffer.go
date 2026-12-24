@@ -67,20 +67,20 @@ func (snapshotBuffer *SnapshotBuffer) InterpolateView(now time.Time) (Interpolat
 	newestBufferedSnapshot := snapshotBuffer.snapshots[bufferedSnapshotCount-1]
 	newestSnapshotMessage := newestBufferedSnapshot.snapshotMessage
 	elapsedSeconds := now.Sub(newestBufferedSnapshot.receivedAt).Seconds()
-	renderTick := float64(newestSnapshotMessage.TickNumber) + elapsedSeconds*simulation.TickCountPerSecond - InterpolationDelayTickCount
+	renderTickNumber := float64(newestSnapshotMessage.TickNumber) + elapsedSeconds*simulation.TickCountPerSecond - InterpolationDelayTickCount
 
 	oldestSnapshotMessage := snapshotBuffer.snapshots[0].snapshotMessage
-	if renderTick <= float64(oldestSnapshotMessage.TickNumber) {
+	if renderTickNumber <= float64(oldestSnapshotMessage.TickNumber) {
 		return viewFromSnapshots(oldestSnapshotMessage, oldestSnapshotMessage, 0), true
 	}
-	if renderTick >= float64(newestSnapshotMessage.TickNumber) {
+	if renderTickNumber >= float64(newestSnapshotMessage.TickNumber) {
 		return viewFromSnapshots(newestSnapshotMessage, newestSnapshotMessage, 0), true
 	}
 	for index := bufferedSnapshotCount - 1; index > 0; index-- {
 		earlierSnapshotMessage := snapshotBuffer.snapshots[index-1].snapshotMessage
 		laterSnapshotMessage := snapshotBuffer.snapshots[index].snapshotMessage
-		if renderTick >= float64(earlierSnapshotMessage.TickNumber) {
-			fraction := (renderTick - float64(earlierSnapshotMessage.TickNumber)) / float64(laterSnapshotMessage.TickNumber-earlierSnapshotMessage.TickNumber)
+		if renderTickNumber >= float64(earlierSnapshotMessage.TickNumber) {
+			fraction := (renderTickNumber - float64(earlierSnapshotMessage.TickNumber)) / float64(laterSnapshotMessage.TickNumber-earlierSnapshotMessage.TickNumber)
 			return viewFromSnapshots(earlierSnapshotMessage, laterSnapshotMessage, float32(fraction)), true
 		}
 	}
@@ -116,5 +116,5 @@ func viewFromSnapshots(earlierSnapshotMessage protocol.SnapshotMessage, laterSna
 }
 
 func lerpVector(from simulation.Vector, to simulation.Vector, fraction float32) simulation.Vector {
-	return from.Add(to.Subtract(from).Scale(fraction))
+	return from.AddVector(to.SubtractVector(from).ScaleByFactor(fraction))
 }

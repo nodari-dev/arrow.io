@@ -5,9 +5,9 @@ type Rectangle struct{ Minimum, Maximum Vector }
 
 // OverlapsCircle reports whether a circle intersects the rectangle's interior.
 func (rectangle Rectangle) OverlapsCircle(center Vector, radiusUnits float32) bool {
-	closestX := min(max(center.X, rectangle.Minimum.X), rectangle.Maximum.X)
-	closestY := min(max(center.Y, rectangle.Minimum.Y), rectangle.Maximum.Y)
-	offset := Vector{center.X - closestX, center.Y - closestY}
+	closestXUnits := min(max(center.X, rectangle.Minimum.X), rectangle.Maximum.X)
+	closestYUnits := min(max(center.Y, rectangle.Minimum.Y), rectangle.Maximum.Y)
+	offset := Vector{center.X - closestXUnits, center.Y - closestYUnits}
 	return offset.X*offset.X+offset.Y*offset.Y < radiusUnits*radiusUnits
 }
 

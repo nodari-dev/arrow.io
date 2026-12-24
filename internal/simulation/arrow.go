@@ -9,8 +9,8 @@ type ArrowState struct {
 	LifetimeRemainingTickCount int
 }
 
-// ArrowFlightResult is the outcome of advancing arrows one tick.
-type ArrowFlightResult struct {
+// AdvanceArrowsResult is the outcome of advancing arrows one tick.
+type AdvanceArrowsResult struct {
 	RemainingArrows []ArrowState
 	HitCountBySlot  [PlayerSlotCount]int
 }
@@ -21,8 +21,8 @@ func NewArrow(arrowID uint32, ownerSlot uint8, shooterPosition Vector, aimAngleR
 	return ArrowState{
 		ArrowID:                    arrowID,
 		OwnerSlot:                  ownerSlot,
-		Position:                   shooterPosition.Add(direction.Scale(PlayerRadiusUnits)),
-		Velocity:                   direction.Scale(ArrowSpeedUnitsPerSecond),
+		Position:                   shooterPosition.AddVector(direction.ScaleByFactor(PlayerRadiusUnits)),
+		Velocity:                   direction.ScaleByFactor(ArrowSpeedUnitsPerSecond),
 		LifetimeRemainingTickCount: TickCountFromMilliseconds(ArrowLifetimeMilliseconds),
 	}
 }
@@ -30,15 +30,15 @@ func NewArrow(arrowID uint32, ownerSlot uint8, shooterPosition Vector, aimAngleR
 // AdvanceArrows moves every arrow one tick in sub-steps shorter than an arrow
 // diameter, removing arrows that hit a wall, leave the arena, hit a present
 // non-owner player or run out of lifetime.
-func AdvanceArrows(arrows []ArrowState, playerPositions [PlayerSlotCount]Vector, isPlayerPresentBySlot [PlayerSlotCount]bool) ArrowFlightResult {
-	var result ArrowFlightResult
+func AdvanceArrows(arrows []ArrowState, playerPositions [PlayerSlotCount]Vector, isPlayerPresentBySlot [PlayerSlotCount]bool) AdvanceArrowsResult {
+	var result AdvanceArrowsResult
 	for _, arrow := range arrows {
-		subStepOffset := arrow.Velocity.Scale(TickDurationSeconds / ArrowSubStepCountPerTick)
+		subStepOffset := arrow.Velocity.ScaleByFactor(TickDurationSeconds / ArrowSubStepCountPerTick)
 		isRemoved := false
 		// Sub-step 0 checks the spawn position so an arrow born in a wall dies at once.
-		for subStep := 0; subStep <= ArrowSubStepCountPerTick && !isRemoved; subStep++ {
-			if subStep > 0 {
-				arrow.Position = arrow.Position.Add(subStepOffset)
+		for subStepIndex := 0; subStepIndex <= ArrowSubStepCountPerTick && !isRemoved; subStepIndex++ {
+			if subStepIndex > 0 {
+				arrow.Position = arrow.Position.AddVector(subStepOffset)
 			}
 			hitSlot, isDestroyed := resolveArrowCollision(arrow, playerPositions, isPlayerPresentBySlot)
 			if hitSlot >= 0 {
@@ -74,7 +74,7 @@ func resolveArrowCollision(arrow ArrowState, playerPositions [PlayerSlotCount]Ve
 		if !isPlayerPresentBySlot[slot] || slot == int(arrow.OwnerSlot) {
 			continue
 		}
-		if arrow.Position.Subtract(playerPositions[slot]).LengthUnits() < hitRadiusUnits {
+		if arrow.Position.SubtractVector(playerPositions[slot]).LengthUnits() < hitRadiusUnits {
 			return slot, true
 		}
 	}

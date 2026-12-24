@@ -4,18 +4,18 @@ import "testing"
 
 func TestArenaWallsAreMirrorSymmetric(t *testing.T) {
 	for _, wall := range ArenaWalls {
-		mirrored := Rectangle{
+		mirroredWall := Rectangle{
 			Minimum: Vector{WorldWidthUnits - wall.Maximum.X, wall.Minimum.Y},
 			Maximum: Vector{WorldWidthUnits - wall.Minimum.X, wall.Maximum.Y},
 		}
-		found := false
-		for _, other := range ArenaWalls {
-			if other == mirrored {
-				found = true
+		hasMirroredWall := false
+		for _, otherWall := range ArenaWalls {
+			if otherWall == mirroredWall {
+				hasMirroredWall = true
 			}
 		}
-		if !found {
-			t.Fatalf("no mirrored wall for %+v", wall)
+		if !hasMirroredWall {
+			t.Fatalf("no mirroredWall wall for %+v", wall)
 		}
 	}
 }
@@ -29,18 +29,18 @@ func TestArenaWallsAreThickEnoughToStopArrows(t *testing.T) {
 }
 
 func TestSpawnPositionsAreClearOfWalls(t *testing.T) {
-	for _, spawn := range SpawnPositions {
+	for _, spawnPosition := range SpawnPositions {
 		for _, wall := range ArenaWalls {
-			if wall.OverlapsCircle(spawn, PlayerRadiusUnits) {
-				t.Fatalf("spawn %+v overlaps wall %+v", spawn, wall)
+			if wall.OverlapsCircle(spawnPosition, PlayerRadiusUnits) {
+				t.Fatalf("spawn %+v overlaps wall %+v", spawnPosition, wall)
 			}
 		}
 	}
 }
 
 func TestTickCountFromMillisecondsRoundsUp(t *testing.T) {
-	cases := map[int]int{3000: 90, 400: 12, 2000: 60, 5000: 150, 1: 1}
-	for milliseconds, want := range cases {
+	expectedTickCountsByMilliseconds := map[int]int{3000: 90, 400: 12, 2000: 60, 5000: 150, 1: 1}
+	for milliseconds, want := range expectedTickCountsByMilliseconds {
 		if got := TickCountFromMilliseconds(milliseconds); got != want {
 			t.Errorf("TickCountFromMilliseconds(%d) = %d, want %d", milliseconds, got, want)
 		}

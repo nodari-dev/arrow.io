@@ -15,28 +15,28 @@ func MovePlayer(position Vector, movementFlags MovementFlags) Vector {
 	if movementFlags&MovementFlagRight != 0 {
 		direction.X++
 	}
-	step := direction.Normalize().Scale(PlayerSpeedUnitsPerSecond * TickDurationSeconds)
+	tickMovement := direction.NormalizeToUnitLength().ScaleByFactor(PlayerSpeedUnitsPerSecond * TickDurationSeconds)
 
-	position.X += step.X
+	position.X += tickMovement.X
 	for _, wall := range ArenaWalls {
 		if !wall.OverlapsCircle(position, PlayerRadiusUnits) {
 			continue
 		}
-		if step.X > 0 {
+		if tickMovement.X > 0 {
 			position.X = wall.Minimum.X - PlayerRadiusUnits
-		} else if step.X < 0 {
+		} else if tickMovement.X < 0 {
 			position.X = wall.Maximum.X + PlayerRadiusUnits
 		}
 	}
 
-	position.Y += step.Y
+	position.Y += tickMovement.Y
 	for _, wall := range ArenaWalls {
 		if !wall.OverlapsCircle(position, PlayerRadiusUnits) {
 			continue
 		}
-		if step.Y > 0 {
+		if tickMovement.Y > 0 {
 			position.Y = wall.Minimum.Y - PlayerRadiusUnits
-		} else if step.Y < 0 {
+		} else if tickMovement.Y < 0 {
 			position.Y = wall.Maximum.Y + PlayerRadiusUnits
 		}
 	}

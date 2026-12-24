@@ -24,7 +24,7 @@ func (movementPredictor *MovementPredictor) ApplyLocalInput(playerInput simulati
 	if simulation.IsMovementAllowed(phase) {
 		movementPredictor.predictedPosition = simulation.MovePlayer(movementPredictor.predictedPosition, playerInput.MovementFlags)
 	}
-	movementPredictor.correctionOffset = movementPredictor.correctionOffset.Scale(CorrectionDecayFactorPerTick)
+	movementPredictor.correctionOffset = movementPredictor.correctionOffset.ScaleByFactor(CorrectionDecayFactorPerTick)
 	movementPredictor.pendingInputs = append(movementPredictor.pendingInputs, playerInput)
 	if overflowCount := len(movementPredictor.pendingInputs) - MaximumPendingInputCount; overflowCount > 0 {
 		movementPredictor.pendingInputs = append(movementPredictor.pendingInputs[:0], movementPredictor.pendingInputs[overflowCount:]...)
@@ -49,14 +49,14 @@ func (movementPredictor *MovementPredictor) ReconcileWithServerState(serverPosit
 		}
 	}
 
-	positionShift := movementPredictor.predictedPosition.Subtract(newPredictedPosition)
+	positionShift := movementPredictor.predictedPosition.SubtractVector(newPredictedPosition)
 	movementPredictor.lastCorrectionDistanceUnits = positionShift.LengthUnits()
-	movementPredictor.correctionOffset = movementPredictor.correctionOffset.Add(positionShift)
+	movementPredictor.correctionOffset = movementPredictor.correctionOffset.AddVector(positionShift)
 	if movementPredictor.correctionOffset.LengthUnits() > SnapCorrectionDistanceUnits {
 		movementPredictor.correctionOffset = simulation.Vector{}
 		movementPredictor.previousPredictedPosition = newPredictedPosition
 	} else {
-		movementPredictor.previousPredictedPosition = movementPredictor.previousPredictedPosition.Subtract(positionShift)
+		movementPredictor.previousPredictedPosition = movementPredictor.previousPredictedPosition.SubtractVector(positionShift)
 	}
 	movementPredictor.predictedPosition = newPredictedPosition
 }
@@ -69,8 +69,8 @@ func (movementPredictor *MovementPredictor) PredictedPosition() simulation.Vecto
 // DisplayedPosition interpolates between the last two predicted tick positions and adds the correction offset.
 func (movementPredictor *MovementPredictor) DisplayedPosition(tickFraction float32) simulation.Vector {
 	tickFraction = min(max(tickFraction, 0), 1)
-	tickMovement := movementPredictor.predictedPosition.Subtract(movementPredictor.previousPredictedPosition)
-	return movementPredictor.previousPredictedPosition.Add(tickMovement.Scale(tickFraction)).Add(movementPredictor.correctionOffset)
+	tickMovement := movementPredictor.predictedPosition.SubtractVector(movementPredictor.previousPredictedPosition)
+	return movementPredictor.previousPredictedPosition.AddVector(tickMovement.ScaleByFactor(tickFraction)).AddVector(movementPredictor.correctionOffset)
 }
 
 // LastCorrectionDistanceUnits is the length of the correction made by the latest reconcile.

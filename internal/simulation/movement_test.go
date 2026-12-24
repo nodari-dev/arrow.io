@@ -25,15 +25,15 @@ func TestMovePlayerRightMovesOneTickOfDistance(t *testing.T) {
 
 func TestMovePlayerDiagonalIsNotFaster(t *testing.T) {
 	got := MovePlayer(Vector{640, 600}, MovementFlagRight|MovementFlagDown)
-	assertNear(t, got.Subtract(Vector{640, 600}).LengthUnits(), 8, 0.001)
+	assertNear(t, got.SubtractVector(Vector{640, 600}).LengthUnits(), 8, 0.001)
 }
 
 func TestMovePlayerOppositeKeysCancel(t *testing.T) {
-	start := Vector{640, 600}
-	got := MovePlayer(start, MovementFlagLeft|MovementFlagRight)
-	assertVectorNear(t, got, start, 0.0001)
-	got = MovePlayer(start, MovementFlagUp|MovementFlagDown)
-	assertVectorNear(t, got, start, 0.0001)
+	startPosition := Vector{640, 600}
+	got := MovePlayer(startPosition, MovementFlagLeft|MovementFlagRight)
+	assertVectorNear(t, got, startPosition, 0.0001)
+	got = MovePlayer(startPosition, MovementFlagUp|MovementFlagDown)
+	assertVectorNear(t, got, startPosition, 0.0001)
 }
 
 func TestMovePlayerStopsAtArenaBounds(t *testing.T) {
@@ -43,10 +43,10 @@ func TestMovePlayerStopsAtArenaBounds(t *testing.T) {
 
 func TestMovePlayerSlidesAlongWall(t *testing.T) {
 	wall := ArenaWalls[0]
-	start := Vector{wall.Minimum.X - PlayerRadiusUnits, wall.Minimum.Y + 20}
-	got := MovePlayer(start, MovementFlagRight|MovementFlagDown)
+	startPosition := Vector{wall.Minimum.X - PlayerRadiusUnits, wall.Minimum.Y + 20}
+	got := MovePlayer(startPosition, MovementFlagRight|MovementFlagDown)
 	if got.X > wall.Minimum.X-PlayerRadiusUnits+0.0001 {
 		t.Fatalf("player entered wall: X = %v", got.X)
 	}
-	assertNear(t, got.Y-start.Y, 8/float32(math.Sqrt2), 0.001)
+	assertNear(t, got.Y-startPosition.Y, 8/float32(math.Sqrt2), 0.001)
 }

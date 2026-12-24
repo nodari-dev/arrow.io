@@ -18,20 +18,20 @@ func (game *game) updateDebugOverlayVisibility() {
 	}
 }
 
-func (game *game) drawDebugOverlay(screen *ebiten.Image) {
+func (game *game) drawDebugOverlay(screenImage *ebiten.Image) {
 	pingText := "ping --"
 	if roundTripMilliseconds, hasSample := game.roundTripEstimator.RoundTripMilliseconds(); hasSample {
 		pingText = fmt.Sprintf("ping %.0f ms", roundTripMilliseconds)
 	}
-	latestSnapshot, _ := game.snapshotBuffer.LatestSnapshot()
+	latestSnapshotMessage, _ := game.snapshotBuffer.LatestSnapshot()
 	debugText := fmt.Sprintf("%s\ntick %d\nfps %.0f\ncorrection %.1f units\npending inputs %d\nslot %d\nphase %s",
 		pingText,
-		latestSnapshot.TickNumber,
+		latestSnapshotMessage.TickNumber,
 		ebiten.ActualFPS(),
 		game.movementPredictor.LastCorrectionDistanceUnits(),
 		game.movementPredictor.PendingInputCount(),
 		game.playerSlot,
-		clientstatus.PhaseName(latestSnapshot.Phase),
+		clientstatus.PhaseName(latestSnapshotMessage.Phase),
 	)
-	ebitenutil.DebugPrintAt(screen, debugText, 8, 8)
+	ebitenutil.DebugPrintAt(screenImage, debugText, 8, 8)
 }
