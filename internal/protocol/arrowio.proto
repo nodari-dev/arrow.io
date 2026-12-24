@@ -1,0 +1,77 @@
+syntax = "proto3";
+
+package arrowio.v1;
+
+option go_package = "arrowio/internal/protocol/protocolpb";
+
+message Vector {
+  float x = 1;
+  float y = 2;
+}
+
+message InputMessage {
+  uint32 sequence_number = 1;
+  uint32 movement_flags = 2;
+  float aim_angle_radians = 3;
+  bool is_fire_held = 4;
+}
+
+message ClientMessage {
+  oneof message {
+    InputMessage input = 1;
+  }
+}
+
+enum Phase {
+  PHASE_WAITING = 0;
+  PHASE_COUNTDOWN = 1;
+  PHASE_ROUND = 2;
+  PHASE_ROUND_OVER = 3;
+  PHASE_MATCH_OVER = 4;
+}
+
+enum RejectedReason {
+  REJECTED_REASON_UNSPECIFIED = 0;
+  REJECTED_REASON_FULL = 1;
+}
+
+message WelcomeMessage {
+  uint32 player_slot = 1;
+  uint32 tick_count_per_second = 2;
+}
+
+message RejectedMessage {
+  RejectedReason reason = 1;
+}
+
+message SnapshotPlayer {
+  bool is_present = 1;
+  Vector position = 2;
+  float aim_angle_radians = 3;
+  uint32 health_point_count = 4;
+  uint32 round_win_count = 5;
+  uint32 last_applied_input_sequence_number = 6;
+}
+
+message SnapshotArrow {
+  uint32 arrow_id = 1;
+  uint32 owner_slot = 2;
+  Vector position = 3;
+  Vector velocity = 4;
+}
+
+message SnapshotMessage {
+  uint32 tick_number = 1;
+  Phase phase = 2;
+  uint32 phase_remaining_milliseconds = 3;
+  repeated SnapshotPlayer players = 4;
+  repeated SnapshotArrow arrows = 5;
+}
+
+message ServerMessage {
+  oneof message {
+    WelcomeMessage welcome = 1;
+    RejectedMessage rejected = 2;
+    SnapshotMessage snapshot = 3;
+  }
+}

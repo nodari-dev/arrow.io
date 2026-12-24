@@ -1,5 +1,6 @@
-// Package protocol holds the binary wire format shared by server and client.
-// All multi-byte values are little-endian and the first byte is the message type.
+// Package protocol holds the Protocol Buffers wire format shared by server and
+// client. Each WebSocket binary frame carries one ClientMessage or ServerMessage
+// envelope; the generated types live in the protocolpb package.
 package protocol
 
 import (
@@ -9,30 +10,17 @@ import (
 	"arrowio/internal/simulation"
 )
 
-const (
-	MessageTypeInput    = 1
-	MessageTypeWelcome  = 2
-	MessageTypeRejected = 3
-	MessageTypeSnapshot = 4
+const RejectedReasonFull = 1
 
-	RejectedReasonFull = 1
-)
-
-const (
-	inputMessageByteCount             = 11
-	snapshotHeaderByteCount           = 8
-	snapshotPlayerByteCount           = 19
-	snapshotArrowCountByteCount       = 2
-	snapshotArrowByteCount            = 21
-	maximumPhaseRemainingMilliseconds = math.MaxUint16
-)
+const maximumPhaseRemainingMilliseconds = math.MaxUint16
 
 var (
-	ErrMessageTruncated   = errors.New("protocol: message truncated")
+	ErrMalformedMessage   = errors.New("protocol: malformed message")
 	ErrUnknownMessageType = errors.New("protocol: unknown message type")
 	ErrNonFiniteAimAngle  = errors.New("protocol: aim angle is not finite")
-	ErrTrailingBytes      = errors.New("protocol: trailing bytes after message")
 	ErrInvalidPlayerSlot  = errors.New("protocol: player slot out of range")
+	ErrInvalidPlayerCount = errors.New("protocol: snapshot must hold exactly one entry per player slot")
+	ErrValueOutOfRange    = errors.New("protocol: value out of range")
 )
 
 // ServerMessage is any message the server sends to a client.

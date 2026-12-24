@@ -1,65 +1,78 @@
 package protocol
 
 import (
-	"encoding/binary"
-	"math"
+	"google.golang.org/protobuf/proto"
 
+	"arrowio/internal/protocol/protocolpb"
 	"arrowio/internal/simulation"
 )
 
-func appendBool(messageBytes []byte, isTrue bool) []byte {
-	if isTrue {
-		return append(messageBytes, 1)
+func newProtobufVector(vector simulation.Vector) *protocolpb.Vector {
+	return &protocolpb.Vector{X: vector.X, Y: vector.Y}
+}
+
+// marshalMessage panics on failure: the envelopes hold only scalars and
+// nested messages, which proto.Marshal always accepts.
+func marshalMessage(message proto.Message) []byte {
+	messageBytes, err := proto.Marshal(message)
+	if err != nil {
+		panic(err)
 	}
-	return append(messageBytes, 0)
+	return messageBytes
 }
 
-func appendFloat32(messageBytes []byte, float32Value float32) []byte {
-	return binary.LittleEndian.AppendUint32(messageBytes, math.Float32bits(float32Value))
-}
-
-func appendVector(messageBytes []byte, vector simulation.Vector) []byte {
-	return appendFloat32(appendFloat32(messageBytes, vector.X), vector.Y)
+func marshalServerMessage(serverMessage *protocolpb.ServerMessage) []byte {
+	return marshalMessage(serverMessage)
 }
 
 func EncodeInputMessage(playerInput simulation.PlayerInput) []byte {
-	messageBytes := make([]byte, 0, inputMessageByteCount)
-	messageBytes = append(messageBytes, MessageTypeInput)
-	messageBytes = binary.LittleEndian.AppendUint32(messageBytes, playerInput.SequenceNumber)
-	messageBytes = append(messageBytes, byte(playerInput.MovementFlags))
-	messageBytes = appendFloat32(messageBytes, playerInput.AimAngleRadians)
-	return appendBool(messageBytes, playerInput.IsFireHeld)
+	return marshalMessage(&protocolpb.ClientMessage{Message: &protocolpb.ClientMessage_Input{Input: &protocolpb.InputMessage{
+		SequenceNumber:  playerInput.SequenceNumber,
+		MovementFlags:   uint32(playerInput.MovementFlags),
+		AimAngleRadians: playerInput.AimAngleRadians,
+		IsFireHeld:      playerInput.IsFireHeld,
+	}}})
 }
 
 func EncodeWelcomeMessage(welcomeMessage WelcomeMessage) []byte {
-	return []byte{MessageTypeWelcome, welcomeMessage.PlayerSlot, welcomeMessage.TickCountPerSecond}
+	return marshalServerMessage(&protocolpb.ServerMessage{Message: &protocolpb.ServerMessage_Welcome{Welcome: &protocolpb.WelcomeMessage{
+		PlayerSlot:         uint32(welcomeMessage.PlayerSlot),
+		TickCountPerSecond: uint32(welcomeMessage.TickCountPerSecond),
+	}}})
 }
 
 func EncodeRejectedMessage(rejectedMessage RejectedMessage) []byte {
-	return []byte{MessageTypeRejected, rejectedMessage.Reason}
+	return marshalServerMessage(&protocolpb.ServerMessage{Message: &protocolpb.ServerMessage_Rejected{Rejected: &protocolpb.RejectedMessage{
+		Reason: protocolpb.RejectedReason(rejectedMessage.Reason),
+	}}})
 }
 
 func EncodeSnapshotMessage(snapshotMessage SnapshotMessage) []byte {
-	byteCount := snapshotHeaderByteCount + simulation.PlayerSlotCount*snapshotPlayerByteCount +
-		snapshotArrowCountByteCount + len(snapshotMessage.Arrows)*snapshotArrowByteCount
-	messageBytes := make([]byte, 0, byteCount)
-	messageBytes = append(messageBytes, MessageTypeSnapshot)
-	messageBytes = binary.LittleEndian.AppendUint32(messageBytes, snapshotMessage.TickNumber)
-	messageBytes = append(messageBytes, byte(snapshotMessage.Phase))
-	messageBytes = binary.LittleEndian.AppendUint16(messageBytes, snapshotMessage.PhaseRemainingMilliseconds)
+	snapshotPlayers := make([]*protocolpb.SnapshotPlayer, 0, len(snapshotMessage.Players))
 	for _, snapshotPlayer := range snapshotMessage.Players {
-		messageBytes = appendBool(messageBytes, snapshotPlayer.IsPresent)
-		messageBytes = appendVector(messageBytes, snapshotPlayer.Position)
-		messageBytes = appendFloat32(messageBytes, snapshotPlayer.AimAngleRadians)
-		messageBytes = append(messageBytes, snapshotPlayer.HealthPointCount, snapshotPlayer.RoundWinCount)
-		messageBytes = binary.LittleEndian.AppendUint32(messageBytes, snapshotPlayer.LastAppliedInputSequenceNumber)
+		snapshotPlayers = append(snapshotPlayers, &protocolpb.SnapshotPlayer{
+			IsPresent:                      snapshotPlayer.IsPresent,
+			Position:                       newProtobufVector(snapshotPlayer.Position),
+			AimAngleRadians:                snapshotPlayer.AimAngleRadians,
+			HealthPointCount:               uint32(snapshotPlayer.HealthPointCount),
+			RoundWinCount:                  uint32(snapshotPlayer.RoundWinCount),
+			LastAppliedInputSequenceNumber: snapshotPlayer.LastAppliedInputSequenceNumber,
+		})
 	}
-	messageBytes = binary.LittleEndian.AppendUint16(messageBytes, uint16(len(snapshotMessage.Arrows)))
+	snapshotArrows := make([]*protocolpb.SnapshotArrow, 0, len(snapshotMessage.Arrows))
 	for _, snapshotArrow := range snapshotMessage.Arrows {
-		messageBytes = binary.LittleEndian.AppendUint32(messageBytes, snapshotArrow.ArrowID)
-		messageBytes = append(messageBytes, snapshotArrow.OwnerSlot)
-		messageBytes = appendVector(messageBytes, snapshotArrow.Position)
-		messageBytes = appendVector(messageBytes, snapshotArrow.Velocity)
+		snapshotArrows = append(snapshotArrows, &protocolpb.SnapshotArrow{
+			ArrowId:   snapshotArrow.ArrowID,
+			OwnerSlot: uint32(snapshotArrow.OwnerSlot),
+			Position:  newProtobufVector(snapshotArrow.Position),
+			Velocity:  newProtobufVector(snapshotArrow.Velocity),
+		})
 	}
-	return messageBytes
+	return marshalServerMessage(&protocolpb.ServerMessage{Message: &protocolpb.ServerMessage_Snapshot{Snapshot: &protocolpb.SnapshotMessage{
+		TickNumber:                 snapshotMessage.TickNumber,
+		Phase:                      protocolpb.Phase(snapshotMessage.Phase),
+		PhaseRemainingMilliseconds: uint32(snapshotMessage.PhaseRemainingMilliseconds),
+		Players:                    snapshotPlayers,
+		Arrows:                     snapshotArrows,
+	}}})
 }

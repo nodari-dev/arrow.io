@@ -1,172 +1,146 @@
 package protocol
 
 import (
-	"encoding/binary"
+	"fmt"
 	"math"
 
+	"google.golang.org/protobuf/proto"
+
+	"arrowio/internal/protocol/protocolpb"
 	"arrowio/internal/simulation"
 )
 
-// byteReader reads little-endian values and remembers the first failure.
-type byteReader struct {
-	remainingBytes []byte
-	err            error
+func newSimulationVector(protobufVector *protocolpb.Vector) simulation.Vector {
+	return simulation.Vector{X: protobufVector.GetX(), Y: protobufVector.GetY()}
 }
 
-func (messageByteReader *byteReader) takeBytes(byteCount int) []byte {
-	if messageByteReader.err != nil {
-		return nil
+func narrowToUint8(value uint32) (uint8, error) {
+	if value > math.MaxUint8 {
+		return 0, ErrValueOutOfRange
 	}
-	if len(messageByteReader.remainingBytes) < byteCount {
-		messageByteReader.err = ErrMessageTruncated
-		return nil
-	}
-	takenBytes := messageByteReader.remainingBytes[:byteCount]
-	messageByteReader.remainingBytes = messageByteReader.remainingBytes[byteCount:]
-	return takenBytes
-}
-
-func (messageByteReader *byteReader) readUint8() uint8 {
-	if takenBytes := messageByteReader.takeBytes(1); takenBytes != nil {
-		return takenBytes[0]
-	}
-	return 0
-}
-
-func (messageByteReader *byteReader) readBool() bool {
-	return messageByteReader.readUint8() != 0
-}
-
-func (messageByteReader *byteReader) readUint16() uint16 {
-	if takenBytes := messageByteReader.takeBytes(2); takenBytes != nil {
-		return binary.LittleEndian.Uint16(takenBytes)
-	}
-	return 0
-}
-
-func (messageByteReader *byteReader) readUint32() uint32 {
-	if takenBytes := messageByteReader.takeBytes(4); takenBytes != nil {
-		return binary.LittleEndian.Uint32(takenBytes)
-	}
-	return 0
-}
-
-func (messageByteReader *byteReader) readFloat32() float32 {
-	return math.Float32frombits(messageByteReader.readUint32())
-}
-
-func (messageByteReader *byteReader) readVector() simulation.Vector {
-	xUnits := messageByteReader.readFloat32()
-	yUnits := messageByteReader.readFloat32()
-	return simulation.Vector{X: xUnits, Y: yUnits}
-}
-
-// checkNoTrailingBytes returns the first read error, or ErrTrailingBytes when bytes remain.
-func (messageByteReader *byteReader) checkNoTrailingBytes() error {
-	if messageByteReader.err != nil {
-		return messageByteReader.err
-	}
-	if len(messageByteReader.remainingBytes) > 0 {
-		return ErrTrailingBytes
-	}
-	return nil
+	return uint8(value), nil
 }
 
 // DecodeInputMessage parses a client input. Unknown movement flag bits are
 // dropped and a non-finite aim angle is rejected.
 func DecodeInputMessage(messageBytes []byte) (simulation.PlayerInput, error) {
-	messageByteReader := byteReader{remainingBytes: messageBytes}
-	messageType := messageByteReader.readUint8()
-	if messageByteReader.err == nil && messageType != MessageTypeInput {
+	var clientMessage protocolpb.ClientMessage
+	if err := proto.Unmarshal(messageBytes, &clientMessage); err != nil {
+		return simulation.PlayerInput{}, fmt.Errorf("%w: %w", ErrMalformedMessage, err)
+	}
+	inputMessage := clientMessage.GetInput()
+	if inputMessage == nil {
 		return simulation.PlayerInput{}, ErrUnknownMessageType
 	}
-	playerInput := simulation.PlayerInput{
-		SequenceNumber:  messageByteReader.readUint32(),
-		MovementFlags:   simulation.MovementFlags(messageByteReader.readUint8()) & simulation.MovementFlagMask,
-		AimAngleRadians: messageByteReader.readFloat32(),
-		IsFireHeld:      messageByteReader.readBool(),
-	}
-	if err := messageByteReader.checkNoTrailingBytes(); err != nil {
-		return simulation.PlayerInput{}, err
-	}
-	aimAngleRadians := float64(playerInput.AimAngleRadians)
+	aimAngleRadians := float64(inputMessage.GetAimAngleRadians())
 	if math.IsNaN(aimAngleRadians) || math.IsInf(aimAngleRadians, 0) {
 		return simulation.PlayerInput{}, ErrNonFiniteAimAngle
 	}
-	return playerInput, nil
+	return simulation.PlayerInput{
+		SequenceNumber:  inputMessage.GetSequenceNumber(),
+		MovementFlags:   simulation.MovementFlags(inputMessage.GetMovementFlags()) & simulation.MovementFlagMask,
+		AimAngleRadians: inputMessage.GetAimAngleRadians(),
+		IsFireHeld:      inputMessage.GetIsFireHeld(),
+	}, nil
 }
 
 // DecodeServerMessage parses a welcome, rejected or snapshot message and
 // returns it as a value type.
 func DecodeServerMessage(messageBytes []byte) (ServerMessage, error) {
-	messageByteReader := byteReader{remainingBytes: messageBytes}
-	messageType := messageByteReader.readUint8()
-	if messageByteReader.err != nil {
-		return nil, messageByteReader.err
+	var serverMessage protocolpb.ServerMessage
+	if err := proto.Unmarshal(messageBytes, &serverMessage); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrMalformedMessage, err)
 	}
-	switch messageType {
-	case MessageTypeWelcome:
-		welcomeMessage := WelcomeMessage{
-			PlayerSlot:         messageByteReader.readUint8(),
-			TickCountPerSecond: messageByteReader.readUint8(),
-		}
-		if err := messageByteReader.checkNoTrailingBytes(); err != nil {
-			return nil, err
-		}
-		if welcomeMessage.PlayerSlot >= simulation.PlayerSlotCount {
-			return nil, ErrInvalidPlayerSlot
-		}
-		return welcomeMessage, nil
-	case MessageTypeRejected:
-		rejectedMessage := RejectedMessage{Reason: messageByteReader.readUint8()}
-		if err := messageByteReader.checkNoTrailingBytes(); err != nil {
-			return nil, err
-		}
-		return rejectedMessage, nil
-	case MessageTypeSnapshot:
-		return decodeSnapshotMessage(&messageByteReader)
+	switch message := serverMessage.GetMessage().(type) {
+	case *protocolpb.ServerMessage_Welcome:
+		return decodeWelcomeMessage(message.Welcome)
+	case *protocolpb.ServerMessage_Rejected:
+		return decodeRejectedMessage(message.Rejected)
+	case *protocolpb.ServerMessage_Snapshot:
+		return decodeSnapshotMessage(message.Snapshot)
 	default:
 		return nil, ErrUnknownMessageType
 	}
 }
 
-func decodeSnapshotMessage(messageByteReader *byteReader) (ServerMessage, error) {
-	var snapshotMessage SnapshotMessage
-	snapshotMessage.TickNumber = messageByteReader.readUint32()
-	snapshotMessage.Phase = simulation.Phase(messageByteReader.readUint8())
-	snapshotMessage.PhaseRemainingMilliseconds = messageByteReader.readUint16()
-	for slot := range snapshotMessage.Players {
-		snapshotMessage.Players[slot] = SnapshotPlayer{
-			IsPresent:                      messageByteReader.readBool(),
-			Position:                       messageByteReader.readVector(),
-			AimAngleRadians:                messageByteReader.readFloat32(),
-			HealthPointCount:               messageByteReader.readUint8(),
-			RoundWinCount:                  messageByteReader.readUint8(),
-			LastAppliedInputSequenceNumber: messageByteReader.readUint32(),
-		}
+func decodePlayerSlot(slotValue uint32) (uint8, error) {
+	playerSlot, err := narrowToUint8(slotValue)
+	if err != nil {
+		return 0, err
 	}
-	arrowCount := int(messageByteReader.readUint16())
-	if messageByteReader.err == nil && len(messageByteReader.remainingBytes) < arrowCount*snapshotArrowByteCount {
-		return nil, ErrMessageTruncated
+	if playerSlot >= simulation.PlayerSlotCount {
+		return 0, ErrInvalidPlayerSlot
 	}
-	if arrowCount > 0 {
-		snapshotMessage.Arrows = make([]SnapshotArrow, 0, arrowCount)
-	}
-	for range arrowCount {
-		snapshotMessage.Arrows = append(snapshotMessage.Arrows, SnapshotArrow{
-			ArrowID:   messageByteReader.readUint32(),
-			OwnerSlot: messageByteReader.readUint8(),
-			Position:  messageByteReader.readVector(),
-			Velocity:  messageByteReader.readVector(),
-		})
-	}
-	if err := messageByteReader.checkNoTrailingBytes(); err != nil {
+	return playerSlot, nil
+}
+
+func decodeWelcomeMessage(welcomeMessage *protocolpb.WelcomeMessage) (ServerMessage, error) {
+	playerSlot, err := decodePlayerSlot(welcomeMessage.GetPlayerSlot())
+	if err != nil {
 		return nil, err
 	}
-	for _, snapshotArrow := range snapshotMessage.Arrows {
-		if snapshotArrow.OwnerSlot >= simulation.PlayerSlotCount {
-			return nil, ErrInvalidPlayerSlot
+	tickCountPerSecond, err := narrowToUint8(welcomeMessage.GetTickCountPerSecond())
+	if err != nil {
+		return nil, err
+	}
+	return WelcomeMessage{PlayerSlot: playerSlot, TickCountPerSecond: tickCountPerSecond}, nil
+}
+
+func decodeRejectedMessage(rejectedMessage *protocolpb.RejectedMessage) (ServerMessage, error) {
+	reason := rejectedMessage.GetReason()
+	if _, isKnown := protocolpb.RejectedReason_name[int32(reason)]; !isKnown {
+		return nil, ErrValueOutOfRange
+	}
+	return RejectedMessage{Reason: uint8(reason)}, nil
+}
+
+func decodeSnapshotMessage(snapshotMessage *protocolpb.SnapshotMessage) (ServerMessage, error) {
+	if len(snapshotMessage.GetPlayers()) != simulation.PlayerSlotCount {
+		return nil, ErrInvalidPlayerCount
+	}
+	if _, isKnown := protocolpb.Phase_name[int32(snapshotMessage.GetPhase())]; !isKnown {
+		return nil, ErrValueOutOfRange
+	}
+	if snapshotMessage.GetPhaseRemainingMilliseconds() > maximumPhaseRemainingMilliseconds {
+		return nil, ErrValueOutOfRange
+	}
+	decodedSnapshot := SnapshotMessage{
+		TickNumber:                 snapshotMessage.GetTickNumber(),
+		Phase:                      simulation.Phase(snapshotMessage.GetPhase()),
+		PhaseRemainingMilliseconds: uint16(snapshotMessage.GetPhaseRemainingMilliseconds()),
+	}
+	for slot, protobufPlayer := range snapshotMessage.GetPlayers() {
+		healthPointCount, err := narrowToUint8(protobufPlayer.GetHealthPointCount())
+		if err != nil {
+			return nil, err
+		}
+		roundWinCount, err := narrowToUint8(protobufPlayer.GetRoundWinCount())
+		if err != nil {
+			return nil, err
+		}
+		decodedSnapshot.Players[slot] = SnapshotPlayer{
+			IsPresent:                      protobufPlayer.GetIsPresent(),
+			Position:                       newSimulationVector(protobufPlayer.GetPosition()),
+			AimAngleRadians:                protobufPlayer.GetAimAngleRadians(),
+			HealthPointCount:               healthPointCount,
+			RoundWinCount:                  roundWinCount,
+			LastAppliedInputSequenceNumber: protobufPlayer.GetLastAppliedInputSequenceNumber(),
 		}
 	}
-	return snapshotMessage, nil
+	if arrowCount := len(snapshotMessage.GetArrows()); arrowCount > 0 {
+		decodedSnapshot.Arrows = make([]SnapshotArrow, 0, arrowCount)
+	}
+	for _, protobufArrow := range snapshotMessage.GetArrows() {
+		ownerSlot, err := decodePlayerSlot(protobufArrow.GetOwnerSlot())
+		if err != nil {
+			return nil, err
+		}
+		decodedSnapshot.Arrows = append(decodedSnapshot.Arrows, SnapshotArrow{
+			ArrowID:   protobufArrow.GetArrowId(),
+			OwnerSlot: ownerSlot,
+			Position:  newSimulationVector(protobufArrow.GetPosition()),
+			Velocity:  newSimulationVector(protobufArrow.GetVelocity()),
+		})
+	}
+	return decodedSnapshot, nil
 }

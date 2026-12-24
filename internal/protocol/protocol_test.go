@@ -1,12 +1,15 @@
 package protocol
 
 import (
-	"encoding/binary"
+	"bytes"
 	"errors"
 	"math"
 	"reflect"
 	"testing"
 
+	"google.golang.org/protobuf/proto"
+
+	"arrowio/internal/protocol/protocolpb"
 	"arrowio/internal/simulation"
 )
 
@@ -42,16 +45,6 @@ func TestInputMessageRoundTrip(t *testing.T) {
 	}
 }
 
-func TestInputMessageIsElevenBytes(t *testing.T) {
-	messageBytes := EncodeInputMessage(simulation.PlayerInput{})
-	if len(messageBytes) != 11 {
-		t.Fatalf("length %d, expected 11", len(messageBytes))
-	}
-	if messageBytes[0] != MessageTypeInput {
-		t.Fatalf("type %d", messageBytes[0])
-	}
-}
-
 func TestWelcomeRejectedSnapshotRoundTrip(t *testing.T) {
 	testCases := []struct {
 		name          string
@@ -76,99 +69,12 @@ func TestWelcomeRejectedSnapshotRoundTrip(t *testing.T) {
 	}
 }
 
-func TestSnapshotMessageLength(t *testing.T) {
-	if length := len(EncodeSnapshotMessage(sampleSnapshotMessage(2))); length != 8+2*19+2+2*21 {
-		t.Fatalf("length %d", length)
-	}
-}
-
 func TestDecodeInputMessageRejectsNonFiniteAimAngle(t *testing.T) {
 	for _, aimAngleRadians := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
 		messageBytes := EncodeInputMessage(simulation.PlayerInput{AimAngleRadians: float32(aimAngleRadians)})
 		if _, err := DecodeInputMessage(messageBytes); !errors.Is(err, ErrNonFiniteAimAngle) {
 			t.Fatalf("angle %v: err %v", aimAngleRadians, err)
 		}
-	}
-}
-
-func TestDecodeInputMessageMasksUnknownMovementFlags(t *testing.T) {
-	messageBytes := EncodeInputMessage(simulation.PlayerInput{})
-	messageBytes[5] = 0xFF
-	playerInput, err := DecodeInputMessage(messageBytes)
-	if err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	if playerInput.MovementFlags != 15 {
-		t.Fatalf("flags %d", playerInput.MovementFlags)
-	}
-}
-
-func TestDecodeRejectsTruncatedMessages(t *testing.T) {
-	inputBytes := EncodeInputMessage(simulation.PlayerInput{SequenceNumber: 1})
-	for prefixLength := 0; prefixLength < len(inputBytes); prefixLength++ {
-		if _, err := DecodeInputMessage(inputBytes[:prefixLength]); !errors.Is(err, ErrMessageTruncated) {
-			t.Fatalf("input prefix %d: %v", prefixLength, err)
-		}
-	}
-	serverBytes := [][]byte{
-		EncodeWelcomeMessage(WelcomeMessage{PlayerSlot: 1, TickCountPerSecond: 30}),
-		EncodeRejectedMessage(RejectedMessage{Reason: RejectedReasonFull}),
-		EncodeSnapshotMessage(sampleSnapshotMessage(3)),
-	}
-	for _, messageBytes := range serverBytes {
-		for prefixLength := 0; prefixLength < len(messageBytes); prefixLength++ {
-			if _, err := DecodeServerMessage(messageBytes[:prefixLength]); !errors.Is(err, ErrMessageTruncated) {
-				t.Fatalf("type %d prefix %d: %v", messageBytes[0], prefixLength, err)
-			}
-		}
-	}
-}
-
-func TestDecodeRejectsUnknownType(t *testing.T) {
-	if _, err := DecodeServerMessage([]byte{99, 0, 0}); !errors.Is(err, ErrUnknownMessageType) {
-		t.Fatalf("server: %v", err)
-	}
-	if _, err := DecodeServerMessage([]byte{}); !errors.Is(err, ErrMessageTruncated) {
-		t.Fatalf("empty server: %v", err)
-	}
-	if _, err := DecodeInputMessage([]byte{99, 0, 0}); !errors.Is(err, ErrUnknownMessageType) {
-		t.Fatalf("input: %v", err)
-	}
-	if _, err := DecodeInputMessage(nil); !errors.Is(err, ErrMessageTruncated) {
-		t.Fatalf("empty input: %v", err)
-	}
-}
-
-func TestDecodeRejectsTrailingBytes(t *testing.T) {
-	if _, err := DecodeInputMessage(append(EncodeInputMessage(simulation.PlayerInput{}), 0)); !errors.Is(err, ErrTrailingBytes) {
-		t.Fatalf("input: %v", err)
-	}
-	for _, messageBytes := range [][]byte{
-		EncodeWelcomeMessage(WelcomeMessage{}),
-		EncodeRejectedMessage(RejectedMessage{}),
-		EncodeSnapshotMessage(sampleSnapshotMessage(1)),
-	} {
-		if _, err := DecodeServerMessage(append(messageBytes, 0)); !errors.Is(err, ErrTrailingBytes) {
-			t.Fatalf("type %d: %v", messageBytes[0], err)
-		}
-	}
-}
-
-func TestDecodeSnapshotRejectsArrowCountBeyondPayload(t *testing.T) {
-	messageBytes := EncodeSnapshotMessage(sampleSnapshotMessage(1))
-	arrowCountOffset := 8 + 2*19
-	binary.LittleEndian.PutUint16(messageBytes[arrowCountOffset:], math.MaxUint16)
-	if _, err := DecodeServerMessage(messageBytes); !errors.Is(err, ErrMessageTruncated) {
-		t.Fatalf("err %v", err)
-	}
-}
-
-func TestDecodeTreatsNonZeroBooleanAsTrue(t *testing.T) {
-	inputBytes := EncodeInputMessage(simulation.PlayerInput{})
-	inputBytes[10] = 7
-	playerInput, err := DecodeInputMessage(inputBytes)
-	if err != nil || !playerInput.IsFireHeld {
-		t.Fatalf("input %+v err %v", playerInput, err)
 	}
 }
 
@@ -206,79 +112,6 @@ func TestNewSnapshotMessageCopiesPlayersAndArrows(t *testing.T) {
 	}
 }
 
-func TestInputMessageGoldenBytes(t *testing.T) {
-	goldenBytes := []byte{
-		0x01,                   // type
-		0x01, 0x00, 0x00, 0x00, // sequence 1
-		0x05,                   // up + left
-		0x00, 0x00, 0x80, 0x3F, // aim 1.0
-		0x01, // fire held
-	}
-	playerInput := simulation.PlayerInput{SequenceNumber: 1, MovementFlags: simulation.MovementFlagUp | simulation.MovementFlagLeft, AimAngleRadians: 1, IsFireHeld: true}
-	if encodedBytes := EncodeInputMessage(playerInput); !reflect.DeepEqual(encodedBytes, goldenBytes) {
-		t.Fatalf("encoded %x, expected %x", encodedBytes, goldenBytes)
-	}
-	decodedInput, err := DecodeInputMessage(goldenBytes)
-	if err != nil || decodedInput != playerInput {
-		t.Fatalf("decoded %+v err %v, expected %+v", decodedInput, err, playerInput)
-	}
-}
-
-func goldenSnapshotMessage() (SnapshotMessage, []byte) {
-	snapshotMessage := SnapshotMessage{
-		TickNumber:                 2,
-		Phase:                      simulation.PhaseRound,
-		PhaseRemainingMilliseconds: 3000,
-		Players: [simulation.PlayerSlotCount]SnapshotPlayer{
-			{IsPresent: true, Position: simulation.Vector{X: 1, Y: 2}, AimAngleRadians: -1, HealthPointCount: 80, RoundWinCount: 2, LastAppliedInputSequenceNumber: 0x04030201},
-			{IsPresent: false, Position: simulation.Vector{X: 0.5, Y: -2}, AimAngleRadians: 0, HealthPointCount: 100, RoundWinCount: 1, LastAppliedInputSequenceNumber: 10},
-		},
-		Arrows: []SnapshotArrow{{ArrowID: 7, OwnerSlot: 1, Position: simulation.Vector{X: 1, Y: 2}, Velocity: simulation.Vector{X: -1, Y: 0.5}}},
-	}
-	goldenBytes := []byte{
-		0x04,                   // type
-		0x02, 0x00, 0x00, 0x00, // tick 2
-		0x02,       // phase round
-		0xB8, 0x0B, // 3000 ms
-		// player 0
-		0x01,                   // present
-		0x00, 0x00, 0x80, 0x3F, // x 1.0
-		0x00, 0x00, 0x00, 0x40, // y 2.0
-		0x00, 0x00, 0x80, 0xBF, // aim -1.0
-		0x50,                   // health 80
-		0x02,                   // round wins
-		0x01, 0x02, 0x03, 0x04, // last sequence
-		// player 1
-		0x00,                   // absent
-		0x00, 0x00, 0x00, 0x3F, // x 0.5
-		0x00, 0x00, 0x00, 0xC0, // y -2.0
-		0x00, 0x00, 0x00, 0x00, // aim 0
-		0x64,                   // health 100
-		0x01,                   // round wins
-		0x0A, 0x00, 0x00, 0x00, // last sequence
-		// arrows
-		0x01, 0x00, // count
-		0x07, 0x00, 0x00, 0x00, // id
-		0x01,                   // owner
-		0x00, 0x00, 0x80, 0x3F, // x 1.0
-		0x00, 0x00, 0x00, 0x40, // y 2.0
-		0x00, 0x00, 0x80, 0xBF, // vx -1.0
-		0x00, 0x00, 0x00, 0x3F, // vy 0.5
-	}
-	return snapshotMessage, goldenBytes
-}
-
-func TestSnapshotMessageGoldenBytes(t *testing.T) {
-	snapshotMessage, goldenBytes := goldenSnapshotMessage()
-	if encodedBytes := EncodeSnapshotMessage(snapshotMessage); !reflect.DeepEqual(encodedBytes, goldenBytes) {
-		t.Fatalf("encoded %x, expected %x", encodedBytes, goldenBytes)
-	}
-	decodedMessage, err := DecodeServerMessage(goldenBytes)
-	if err != nil || !reflect.DeepEqual(decodedMessage, snapshotMessage) {
-		t.Fatalf("decoded %+v err %v, expected %+v", decodedMessage, err, snapshotMessage)
-	}
-}
-
 func TestDecodeWelcomeRejectsInvalidPlayerSlot(t *testing.T) {
 	messageBytes := EncodeWelcomeMessage(WelcomeMessage{PlayerSlot: simulation.PlayerSlotCount, TickCountPerSecond: 30})
 	if _, err := DecodeServerMessage(messageBytes); !errors.Is(err, ErrInvalidPlayerSlot) {
@@ -291,5 +124,155 @@ func TestDecodeSnapshotRejectsInvalidArrowOwnerSlot(t *testing.T) {
 	snapshotMessage.Arrows[0].OwnerSlot = simulation.PlayerSlotCount
 	if _, err := DecodeServerMessage(EncodeSnapshotMessage(snapshotMessage)); !errors.Is(err, ErrInvalidPlayerSlot) {
 		t.Fatalf("err %v", err)
+	}
+}
+
+func marshalForTest(t *testing.T, message proto.Message) []byte {
+	t.Helper()
+	messageBytes, err := proto.Marshal(message)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	return messageBytes
+}
+
+func serverEnvelopeBytes(t *testing.T, snapshotMessage *protocolpb.SnapshotMessage) []byte {
+	t.Helper()
+	return marshalForTest(t, &protocolpb.ServerMessage{Message: &protocolpb.ServerMessage_Snapshot{Snapshot: snapshotMessage}})
+}
+
+func validSnapshotPlayers() []*protocolpb.SnapshotPlayer {
+	return []*protocolpb.SnapshotPlayer{{IsPresent: true}, {}}
+}
+
+func TestDecodeInputMessageMasksUnknownMovementFlags(t *testing.T) {
+	messageBytes := marshalForTest(t, &protocolpb.ClientMessage{Message: &protocolpb.ClientMessage_Input{Input: &protocolpb.InputMessage{MovementFlags: 0xFF}}})
+	playerInput, err := DecodeInputMessage(messageBytes)
+	if err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if playerInput.MovementFlags != 15 {
+		t.Fatalf("flags %d", playerInput.MovementFlags)
+	}
+}
+
+func TestDecodeRejectsGarbageBytes(t *testing.T) {
+	testCases := map[string][]byte{
+		"nil":       nil,
+		"0xFF x 10": bytes.Repeat([]byte{0xFF}, 10),
+		"bad tag":   {0x07, 0x01, 0x02},
+		"truncated": {0x0A, 0x20, 0x01},
+	}
+	for name, garbageBytes := range testCases {
+		t.Run(name, func(t *testing.T) {
+			if _, err := DecodeServerMessage(garbageBytes); !errors.Is(err, ErrMalformedMessage) && !errors.Is(err, ErrUnknownMessageType) {
+				t.Fatalf("server: %v", err)
+			}
+			if _, err := DecodeInputMessage(garbageBytes); !errors.Is(err, ErrMalformedMessage) && !errors.Is(err, ErrUnknownMessageType) {
+				t.Fatalf("input: %v", err)
+			}
+		})
+	}
+	if _, err := DecodeServerMessage(bytes.Repeat([]byte{0xFF}, 10)); !errors.Is(err, ErrMalformedMessage) {
+		t.Fatalf("expected ErrMalformedMessage, got %v", err)
+	}
+}
+
+func TestDecodeRejectsEmptyEnvelope(t *testing.T) {
+	if _, err := DecodeServerMessage(marshalForTest(t, &protocolpb.ServerMessage{})); !errors.Is(err, ErrUnknownMessageType) {
+		t.Fatalf("server: %v", err)
+	}
+	if _, err := DecodeInputMessage(marshalForTest(t, &protocolpb.ClientMessage{})); !errors.Is(err, ErrUnknownMessageType) {
+		t.Fatalf("client: %v", err)
+	}
+}
+
+// A welcome envelope shares field number 1 with the client input envelope, so
+// it is deliberately absent here: its bytes parse as an input message.
+func TestDecodeInputMessageRejectsServerEnvelope(t *testing.T) {
+	serverBytes := map[string][]byte{
+		"rejected": EncodeRejectedMessage(RejectedMessage{Reason: RejectedReasonFull}),
+		"snapshot": EncodeSnapshotMessage(sampleSnapshotMessage(1)),
+	}
+	for name, messageBytes := range serverBytes {
+		t.Run(name, func(t *testing.T) {
+			if _, err := DecodeInputMessage(messageBytes); !errors.Is(err, ErrUnknownMessageType) {
+				t.Fatalf("err %v", err)
+			}
+		})
+	}
+}
+
+func TestDecodeSnapshotRejectsWrongPlayerCount(t *testing.T) {
+	for _, playerCount := range []int{0, 1, 3} {
+		snapshotMessage := &protocolpb.SnapshotMessage{Players: make([]*protocolpb.SnapshotPlayer, playerCount)}
+		for index := range snapshotMessage.Players {
+			snapshotMessage.Players[index] = &protocolpb.SnapshotPlayer{}
+		}
+		if _, err := DecodeServerMessage(serverEnvelopeBytes(t, snapshotMessage)); !errors.Is(err, ErrInvalidPlayerCount) {
+			t.Fatalf("player count %d: %v", playerCount, err)
+		}
+	}
+}
+
+func TestDecodeSnapshotRejectsOutOfRangeValues(t *testing.T) {
+	testCases := []struct {
+		name          string
+		mutate        func(snapshotMessage *protocolpb.SnapshotMessage)
+		expectedError error
+	}{
+		{"health 256", func(m *protocolpb.SnapshotMessage) { m.Players[0].HealthPointCount = 256 }, ErrValueOutOfRange},
+		{"round wins 256", func(m *protocolpb.SnapshotMessage) { m.Players[0].RoundWinCount = 256 }, ErrValueOutOfRange},
+		{"phase ms 70000", func(m *protocolpb.SnapshotMessage) { m.PhaseRemainingMilliseconds = 70000 }, ErrValueOutOfRange},
+		{"phase 9", func(m *protocolpb.SnapshotMessage) { m.Phase = 9 }, ErrValueOutOfRange},
+		{"owner slot 2", func(m *protocolpb.SnapshotMessage) {
+			m.Arrows = []*protocolpb.SnapshotArrow{{OwnerSlot: 2}}
+		}, ErrInvalidPlayerSlot},
+		{"owner slot 256", func(m *protocolpb.SnapshotMessage) {
+			m.Arrows = []*protocolpb.SnapshotArrow{{OwnerSlot: 256}}
+		}, ErrValueOutOfRange},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			snapshotMessage := &protocolpb.SnapshotMessage{Players: validSnapshotPlayers()}
+			testCase.mutate(snapshotMessage)
+			if _, err := DecodeServerMessage(serverEnvelopeBytes(t, snapshotMessage)); !errors.Is(err, testCase.expectedError) {
+				t.Fatalf("err %v, expected %v", err, testCase.expectedError)
+			}
+		})
+	}
+}
+
+func TestDecodeWelcomeAndRejectedRejectOutOfRangeValues(t *testing.T) {
+	welcomeBytes := marshalForTest(t, &protocolpb.ServerMessage{Message: &protocolpb.ServerMessage_Welcome{Welcome: &protocolpb.WelcomeMessage{TickCountPerSecond: 256}}})
+	if _, err := DecodeServerMessage(welcomeBytes); !errors.Is(err, ErrValueOutOfRange) {
+		t.Fatalf("welcome: %v", err)
+	}
+	rejectedBytes := marshalForTest(t, &protocolpb.ServerMessage{Message: &protocolpb.ServerMessage_Rejected{Rejected: &protocolpb.RejectedMessage{Reason: 9}}})
+	if _, err := DecodeServerMessage(rejectedBytes); !errors.Is(err, ErrValueOutOfRange) {
+		t.Fatalf("rejected: %v", err)
+	}
+}
+
+func TestDecodeSnapshotTreatsMissingVectorAsZero(t *testing.T) {
+	snapshotMessage := &protocolpb.SnapshotMessage{
+		Players: []*protocolpb.SnapshotPlayer{{IsPresent: true}, {}},
+		Arrows:  []*protocolpb.SnapshotArrow{{ArrowId: 1}},
+	}
+	decodedMessage, err := DecodeServerMessage(serverEnvelopeBytes(t, snapshotMessage))
+	if err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	decodedSnapshot := decodedMessage.(SnapshotMessage)
+	if decodedSnapshot.Players[0].Position != (simulation.Vector{}) || decodedSnapshot.Arrows[0].Position != (simulation.Vector{}) || decodedSnapshot.Arrows[0].Velocity != (simulation.Vector{}) {
+		t.Fatalf("decoded %+v", decodedSnapshot)
+	}
+}
+
+func TestEncodedInputMessageFitsReadLimit(t *testing.T) {
+	const readLimitByteCount = 256
+	messageBytes := EncodeInputMessage(simulation.PlayerInput{SequenceNumber: math.MaxUint32, MovementFlags: simulation.MovementFlagMask, AimAngleRadians: -math.MaxFloat32, IsFireHeld: true})
+	if len(messageBytes) > readLimitByteCount {
+		t.Fatalf("length %d exceeds %d", len(messageBytes), readLimitByteCount)
 	}
 }
